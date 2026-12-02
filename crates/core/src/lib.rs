@@ -1,0 +1,19 @@
+//! # scantock-core
+//!
+//! Cœur métier de Scantock, partagé entre le serveur autonome et l'application
+//! Tauri : modèles, base SQLite (migrations intégrées) et logique de stock.
+
+pub mod base;
+pub mod echanges;
+pub mod erreur;
+pub mod modeles;
+pub mod mouvements;
+pub mod produits;
+pub mod referentiels;
+pub mod utilisateurs;
+
+pub use base::Base;
+pub use erreur::{Erreur, Resultat};
+
+#[cfg(test)]
+mod tests;

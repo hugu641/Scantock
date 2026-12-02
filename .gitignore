@@ -1,0 +1,30 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / frontend
+node_modules/
+/frontend/dist/
+
+# Données locales du serveur
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Tauri
+/app/src-tauri/target/
+/app/src-tauri/gen/schemas/
+/app/src-tauri/gen/android/app/build/
+/app/src-tauri/gen/android/.gradle/
+/app/src-tauri/gen/android/local.properties
+*.keystore
+*.jks
+keystore.properties
+
+# Divers
+.DS_Store
+.idea/
+.vscode/
+*.log
+.env

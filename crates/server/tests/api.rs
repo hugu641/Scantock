@@ -1,0 +1,473 @@
+//! Tests d'intégration de l'API REST (sans réseau : appels directs au routeur).
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use scantock_core::Base;
+use scantock_server::{routeur, Etat, InfoConnexion};
+
+/// Routeur sur une base en mémoire.
+async fn app() -> Router {
+    let base = Base::en_memoire().await.expect("base");
+    let dossier = std::env::temp_dir().join(format!(
+        "scantock-api-{}-{}",
+        std::process::id(),
+        rand_suffixe()
+    ));
+    std::fs::create_dir_all(&dossier).expect("dossier");
+    routeur(Etat::nouveau(base, dossier, InfoConnexion::default()))
+}
+
+fn rand_suffixe() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+/// Envoie une requête et renvoie (statut, corps JSON).
+async fn appel(
+    app: &Router,
+    methode: &str,
+    uri: &str,
+    jeton: Option<&str>,
+    corps: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(methode).uri(uri);
+    if let Some(j) = jeton {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {j}"));
+    }
+    let req = match corps {
+        Some(c) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(c.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    let statut = rep.status();
+    let octets = rep.into_body().collect().await.expect("corps").to_bytes();
+    let v = serde_json::from_slice(&octets).unwrap_or(Value::Null);
+    (statut, v)
+}
+
+/// Installe Scantock et renvoie le jeton de l'administrateur.
+async fn installer(app: &Router) -> String {
+    let (s, v) = appel(
+        app,
+        "POST",
+        "/api/v1/installation",
+        None,
+        Some(json!({"nom": "Admin", "pin": "1234"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    v["jeton"].as_str().expect("jeton").to_string()
+}
+
+#[tokio::test]
+async fn installation_et_connexion() {
+    let app = app().await;
+    let (_, v) = appel(&app, "GET", "/api/v1/statut", None, None).await;
+    assert_eq!(v["initialise"], false);
+    let jeton = installer(&app).await;
+
+    // Deuxième installation refusée.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/installation",
+        None,
+        Some(json!({"nom": "Pirate", "pin": "0000"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    let (_, v) = appel(&app, "GET", "/api/v1/statut", None, None).await;
+    assert_eq!(v["initialise"], true);
+    let id = v["utilisateurs"][0]["id"].as_i64().expect("id");
+
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/connexion",
+        None,
+        Some(json!({"utilisateur_id": id, "pin": "9999"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert_eq!(v["erreur"], "Code PIN incorrect");
+
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/connexion",
+        None,
+        Some(json!({"utilisateur_id": id, "pin": "1234"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v["jeton"].is_string());
+
+    let (s, v) = appel(&app, "GET", "/api/v1/moi", Some(&jeton), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["role"], "admin");
+
+    // Déconnexion : le jeton n'est plus valable.
+    let (s, _) = appel(&app, "POST", "/api/v1/deconnexion", Some(&jeton), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(&app, "GET", "/api/v1/moi", Some(&jeton), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn blocage_apres_trop_d_echecs() {
+    let app = app().await;
+    installer(&app).await;
+    let (_, v) = appel(&app, "GET", "/api/v1/statut", None, None).await;
+    let id = v["utilisateurs"][0]["id"].as_i64().expect("id");
+    for _ in 0..5 {
+        appel(
+            &app,
+            "POST",
+            "/api/v1/connexion",
+            None,
+            Some(json!({"utilisateur_id": id, "pin": "0000"})),
+        )
+        .await;
+    }
+    // Même le bon PIN est refusé pendant le blocage.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/connexion",
+        None,
+        Some(json!({"utilisateur_id": id, "pin": "1234"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn authentification_obligatoire() {
+    let app = app().await;
+    let (s, v) = appel(&app, "GET", "/api/v1/produits", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(v["erreur"].as_str().is_some());
+    let (s, _) = appel(&app, "GET", "/api/v1/produits", Some("faux"), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn cycle_produit_et_mouvements() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let j = Some(j.as_str());
+
+    let (s, p) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        j,
+        Some(json!({"code": "EAN123", "nom": "Gants", "quantite": 10, "seuil_min": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let id = p["id"].as_i64().expect("id");
+
+    // Recherche par code.
+    let (s, v) = appel(&app, "GET", "/api/v1/produits/code/EAN123", j, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["nom"], "Gants");
+    let (s, v) = appel(&app, "GET", "/api/v1/produits/code/INCONNU", j, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(v["code"], "code_inconnu");
+
+    // Code en double.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        j,
+        Some(json!({"code": "EAN123", "nom": "Doublon"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Sortie, entrée, inventaire.
+    let url = format!("/api/v1/produits/{id}/mouvements");
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &url,
+        j,
+        Some(json!({"type": "sortie", "quantite": 8})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(v["produit"]["quantite"], 2.0);
+    assert_eq!(v["produit"]["stock_bas"], true);
+
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &url,
+        j,
+        Some(json!({"type": "sortie", "quantite": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["code"], "stock_insuffisant");
+
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &url,
+        j,
+        Some(json!({"type": "entree", "quantite": -1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &url,
+        j,
+        Some(json!({"type": "volatilise", "quantite": 1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &url,
+        j,
+        Some(json!({"type": "inventaire", "quantite": 42, "note": "Comptage annuel"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(v["produit"]["quantite"], 42.0);
+
+    // Historique.
+    let (s, v) = appel(&app, "GET", "/api/v1/mouvements?type=inventaire", j, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["total"], 1);
+    assert_eq!(v["mouvements"][0]["utilisateur_nom"], "Admin");
+    let (_, v) = appel(&app, "GET", "/api/v1/mouvements", j, None).await;
+    assert_eq!(v["total"], 3); // stock initial + sortie + inventaire
+
+    // Tableau de bord.
+    let (s, v) = appel(&app, "GET", "/api/v1/tableau-de-bord", j, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["nb_produits"], 1);
+
+    // Modification puis suppression.
+    let (s, v) = appel(
+        &app,
+        "PUT",
+        &format!("/api/v1/produits/{id}"),
+        j,
+        Some(
+            json!({"code": "EAN123", "nom": "Gants nitrile", "codes_secondaires": ["STK-000777"]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["codes"].as_array().map(Vec::len), Some(2));
+    let (s, _) = appel(&app, "DELETE", &format!("/api/v1/produits/{id}"), j, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(&app, "GET", &format!("/api/v1/produits/{id}"), j, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // L'historique est conservé.
+    let (_, v) = appel(&app, "GET", "/api/v1/mouvements", j, None).await;
+    assert_eq!(v["total"], 3);
+}
+
+#[tokio::test]
+async fn roles_et_droits() {
+    let app = app().await;
+    let admin = installer(&app).await;
+    let (s, u) = appel(
+        &app,
+        "POST",
+        "/api/v1/utilisateurs",
+        Some(&admin),
+        Some(json!({"nom": "Lecteur", "pin": "5555", "role": "lecture"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/connexion",
+        None,
+        Some(json!({"utilisateur_id": u["id"], "pin": "5555"})),
+    )
+    .await;
+    let lecteur = v["jeton"].as_str().expect("jeton").to_string();
+
+    // Lecture autorisée, écriture interdite.
+    let (s, _) = appel(&app, "GET", "/api/v1/produits", Some(&lecteur), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        Some(&lecteur),
+        Some(json!({"nom": "Interdit"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(v["code"], "interdit");
+    let (s, _) = appel(&app, "GET", "/api/v1/utilisateurs", Some(&lecteur), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = appel(&app, "GET", "/api/v1/backup", Some(&lecteur), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn referentiels_reglages_et_codes() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let j = Some(j.as_str());
+    let (s, c) = appel(
+        &app,
+        "POST",
+        "/api/v1/categories",
+        j,
+        Some(json!({"nom": "Électricité", "couleur": "#FFAA00"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(c["couleur"], "#ffaa00");
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/categories",
+        j,
+        Some(json!({"nom": "  ÉLECTRICITé "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/emplacements",
+        j,
+        Some(json!({"nom": "Bac 3", "description": "Sous l'établi"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    let (s, v) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        j,
+        Some(json!({"nom_entreprise": "Atelier Dupont"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["nom_entreprise"], "Atelier Dupont");
+    let (s, _) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        j,
+        Some(json!({"pirate": "1"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, v) = appel(&app, "POST", "/api/v1/codes/interne", j, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["code"], "STK-000001");
+
+    // QR et Code128 publics (images SVG).
+    let rep = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/qr/STK-000001.svg")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("rep");
+    assert_eq!(rep.status(), StatusCode::OK);
+    assert_eq!(
+        rep.headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.as_bytes()),
+        Some(&b"image/svg+xml"[..])
+    );
+    let (s, _) = appel(&app, "GET", "/api/v1/code128/%C3%A9t%C3%A9.svg", None, None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn export_import_csv() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let csv = "\u{feff}code;nom;categorie;quantite;prix_achat\nA1;Vis;Visserie;12,5;0,10\nB2;Écrou;Visserie;3;\n";
+    let rep = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/import.csv")
+                .header(header::AUTHORIZATION, format!("Bearer {j}"))
+                .header(header::CONTENT_TYPE, "text/csv")
+                .body(Body::from(csv))
+                .expect("req"),
+        )
+        .await
+        .expect("rep");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let v: Value =
+        serde_json::from_slice(&rep.into_body().collect().await.expect("corps").to_bytes())
+            .expect("json");
+    assert_eq!(v["crees"], 2, "{v}");
+
+    // Export via le paramètre ?jeton= (lien de téléchargement).
+    let rep = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/v1/export.csv?jeton={j}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("rep");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let texte = String::from_utf8(
+        rep.into_body()
+            .collect()
+            .await
+            .expect("corps")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(texte.starts_with('\u{feff}'));
+    assert!(texte.contains("A1;Vis;;Visserie;;pièce;12,5;0;0,1;;"));
+}
+
+#[tokio::test]
+async fn interface_web_et_route_inconnue() {
+    let app = app().await;
+    let rep = app
+        .clone()
+        .oneshot(Request::get("/stock").body(Body::empty()).expect("req"))
+        .await
+        .expect("rep");
+    assert_eq!(rep.status(), StatusCode::OK);
+    assert!(rep.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+    let (s, v) = appel(&app, "GET", "/api/v1/nimporte", None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(v["erreur"], "Route d'API inconnue");
+}

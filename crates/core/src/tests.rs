@@ -1,0 +1,425 @@
+//! Tests unitaires de la logique de stock.
+
+use crate::modeles::*;
+use crate::{Base, Erreur};
+
+async fn base() -> Base {
+    Base::en_memoire().await.expect("base en mémoire")
+}
+
+async fn produit(base: &Base, code: &str, quantite: f64) -> Produit {
+    base.creer_produit(
+        &DonneesProduit {
+            code: Some(code.into()),
+            nom: format!("Produit {code}"),
+            quantite: Some(quantite),
+            seuil_min: Some(2.0),
+            prix_achat: Some(1.5),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .expect("création produit")
+}
+
+fn demande(t: TypeMouvement, q: f64) -> DemandeMouvement {
+    DemandeMouvement {
+        type_mouvement: t,
+        quantite: q,
+        emplacement_id: None,
+        note: None,
+    }
+}
+
+#[tokio::test]
+async fn creation_avec_stock_initial() {
+    let b = base().await;
+    let p = produit(&b, "123", 5.0).await;
+    assert_eq!(p.quantite, 5.0);
+    assert_eq!(p.codes, vec!["123".to_string()]);
+    let h = b.mouvements(&FiltreMouvements::default()).await.unwrap();
+    assert_eq!(h.total, 1);
+    assert_eq!(h.mouvements[0].type_mouvement, "entree");
+    assert_eq!(h.mouvements[0].note, "Stock initial");
+}
+
+#[tokio::test]
+async fn entree_augmente_le_stock() {
+    let b = base().await;
+    let p = produit(&b, "A", 1.0).await;
+    let (m, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Entree, 2.5), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 3.5);
+    assert_eq!(m.stock_avant, 1.0);
+    assert_eq!(m.stock_apres, 3.5);
+}
+
+#[tokio::test]
+async fn sortie_diminue_le_stock() {
+    let b = base().await;
+    let p = produit(&b, "A", 10.0).await;
+    let (_, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Sortie, 4.0), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 6.0);
+    // Sortie de la totalité : autorisée, le stock tombe à zéro.
+    let (_, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Sortie, 6.0), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 0.0);
+}
+
+#[tokio::test]
+async fn stock_insuffisant_refuse() {
+    let b = base().await;
+    let p = produit(&b, "A", 3.0).await;
+    let err = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Sortie, 3.5), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Erreur::StockInsuffisant { .. }));
+    assert!(err.to_string().contains("Stock insuffisant"));
+    // Le stock et l'historique sont inchangés.
+    assert_eq!(b.produit(p.id).await.unwrap().quantite, 3.0);
+    assert_eq!(
+        b.mouvements(&FiltreMouvements::default())
+            .await
+            .unwrap()
+            .total,
+        1
+    );
+}
+
+#[tokio::test]
+async fn quantites_invalides_refusees() {
+    let b = base().await;
+    let p = produit(&b, "A", 3.0).await;
+    for q in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(b
+            .enregistrer_mouvement(p.id, &demande(TypeMouvement::Entree, q), None)
+            .await
+            .is_err());
+    }
+}
+
+#[tokio::test]
+async fn decimales_sans_erreur_d_arrondi() {
+    let b = base().await;
+    let p = produit(&b, "A", 0.0).await;
+    b.enregistrer_mouvement(p.id, &demande(TypeMouvement::Entree, 0.1), None)
+        .await
+        .unwrap();
+    let (_, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Entree, 0.2), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 0.3);
+    let (_, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Sortie, 0.3), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 0.0);
+}
+
+#[tokio::test]
+async fn inventaire_fixe_la_quantite() {
+    let b = base().await;
+    let p = produit(&b, "A", 7.0).await;
+    let (m, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Inventaire, 4.0), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 4.0);
+    assert_eq!(m.stock_avant, 7.0);
+    assert_eq!(m.stock_apres, 4.0);
+    // Inventaire à zéro autorisé.
+    let (_, p) = b
+        .enregistrer_mouvement(p.id, &demande(TypeMouvement::Inventaire, 0.0), None)
+        .await
+        .unwrap();
+    assert_eq!(p.quantite, 0.0);
+    assert!(p.stock_bas);
+}
+
+#[tokio::test]
+async fn transfert_change_l_emplacement() {
+    let b = base().await;
+    let e1 = b
+        .creer_emplacement(&NouvelEmplacement {
+            nom: "Étagère A".into(),
+            description: None,
+        })
+        .await
+        .unwrap();
+    let e2 = b
+        .creer_emplacement(&NouvelEmplacement {
+            nom: "Réserve".into(),
+            description: None,
+        })
+        .await
+        .unwrap();
+    let mut d = DonneesProduit {
+        code: Some("T".into()),
+        nom: "Vis".into(),
+        quantite: Some(3.0),
+        emplacement_id: Some(e1.id),
+        ..Default::default()
+    };
+    let p = b.creer_produit(&d, None).await.unwrap();
+    let mut dm = demande(TypeMouvement::Transfert, 0.0);
+    dm.emplacement_id = Some(e2.id);
+    let (m, p) = b.enregistrer_mouvement(p.id, &dm, None).await.unwrap();
+    assert_eq!(p.emplacement_id, Some(e2.id));
+    assert_eq!(p.quantite, 3.0);
+    assert_eq!(m.emplacement_source.as_deref(), Some("Étagère A"));
+    assert_eq!(m.emplacement_dest.as_deref(), Some("Réserve"));
+    // Même emplacement : refusé.
+    assert!(b.enregistrer_mouvement(p.id, &dm, None).await.is_err());
+    // Évite un avertissement « variable inutilement mutable ».
+    d.nom.clear();
+}
+
+#[tokio::test]
+async fn codes_multiples_et_recherche() {
+    let b = base().await;
+    let p = b
+        .creer_produit(
+            &DonneesProduit {
+                code: Some("3017620422003".into()),
+                codes_secondaires: Some(vec!["STK-000099".into(), " INT-7 ".into()]),
+                nom: "Pâte à tartiner".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(p.codes.len(), 3);
+    let trouve = b.produit_par_code("INT-7").await.unwrap().unwrap();
+    assert_eq!(trouve.id, p.id);
+    assert!(b.produit_par_code("inconnu").await.unwrap().is_none());
+
+    // Un autre produit ne peut pas réutiliser un de ces codes.
+    let err = b
+        .creer_produit(
+            &DonneesProduit {
+                code: Some("STK-000099".into()),
+                nom: "Autre".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Erreur::Conflit(_)));
+
+    // Recherche texte (avec caractère spécial LIKE).
+    let r = b
+        .produits(&FiltreProduits {
+            q: Some("tartiner".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(r.len(), 1);
+    let r = b
+        .produits(&FiltreProduits {
+            q: Some("%".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(r.is_empty());
+}
+
+#[tokio::test]
+async fn code_interne_genere_automatiquement() {
+    let b = base().await;
+    let p1 = b
+        .creer_produit(
+            &DonneesProduit {
+                nom: "Sans code".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(p1.code, "STK-000001");
+    // Un code saisi à la main est sauté par le compteur.
+    produit(&b, "STK-000002", 0.0).await;
+    let p3 = b
+        .creer_produit(
+            &DonneesProduit {
+                nom: "Sans code 2".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(p3.code, "STK-000003");
+}
+
+#[tokio::test]
+async fn filtre_stock_bas_et_tableau_de_bord() {
+    let b = base().await;
+    produit(&b, "A", 1.0).await; // sous le seuil (2)
+    produit(&b, "B", 10.0).await;
+    let bas = b
+        .produits(&FiltreProduits {
+            stock_bas: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(bas.len(), 1);
+    assert_eq!(bas[0].code, "A");
+    let t = b.tableau_de_bord().await.unwrap();
+    assert_eq!(t.nb_produits, 2);
+    assert_eq!(t.nb_stock_bas, 1);
+    assert_eq!(t.valeur_stock, 16.5);
+}
+
+#[tokio::test]
+async fn utilisateurs_pin_et_sessions() {
+    let b = base().await;
+    assert_eq!(b.nombre_utilisateurs().await.unwrap(), 0);
+    let admin = b
+        .creer_utilisateur(&DonneesUtilisateur {
+            nom: "Alice".into(),
+            pin: Some("1234".into()),
+            role: Role::Admin,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        b.verifier_pin(admin.id, "0000").await,
+        Err(Erreur::PinIncorrect)
+    ));
+    let u = b.verifier_pin(admin.id, "1234").await.unwrap();
+    let jeton = b.ouvrir_session(u.id).await.unwrap();
+    assert_eq!(b.session(&jeton).await.unwrap().nom, "Alice");
+    b.fermer_session(&jeton).await.unwrap();
+    assert!(b.session(&jeton).await.is_err());
+    // PIN invalide.
+    assert!(b
+        .creer_utilisateur(&DonneesUtilisateur {
+            nom: "Bob".into(),
+            pin: Some("12a4".into()),
+            role: Role::Utilisateur,
+        })
+        .await
+        .is_err());
+    // Le dernier administrateur ne peut être ni supprimé ni rétrogradé.
+    assert!(b.supprimer_utilisateur(admin.id).await.is_err());
+    assert!(b
+        .modifier_utilisateur(
+            admin.id,
+            &DonneesUtilisateur {
+                nom: "Alice".into(),
+                pin: None,
+                role: Role::Lecture
+            }
+        )
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn csv_aller_retour() {
+    let b = base().await;
+    let cat = b
+        .creer_categorie(&NouvelleCategorie {
+            nom: "Visserie".into(),
+            couleur: None,
+        })
+        .await
+        .unwrap();
+    b.creer_produit(
+        &DonneesProduit {
+            code: Some("V1".into()),
+            nom: "Vis 4x40; inox".into(),
+            categorie_id: Some(cat.id),
+            quantite: Some(12.5),
+            prix_achat: Some(0.05),
+            champs: Some(vec![Champ {
+                cle: "Fournisseur".into(),
+                valeur: "Würth".into(),
+            }]),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let csv = b.exporter_produits_csv().await.unwrap();
+    assert!(csv.starts_with('\u{feff}'));
+    assert!(csv.contains("12,5"));
+    assert!(csv.contains("\"Vis 4x40; inox\""));
+
+    // Import dans une base vide : le produit, la catégorie et les champs sont recréés.
+    let b2 = base().await;
+    let r = b2.importer_produits_csv(&csv, None).await.unwrap();
+    assert_eq!(r.crees, 1, "{:?}", r.erreurs);
+    let p = b2.produit_par_code("V1").await.unwrap().unwrap();
+    assert_eq!(p.quantite, 12.5);
+    assert_eq!(p.categorie_nom.as_deref(), Some("Visserie"));
+    assert_eq!(p.champs[0].valeur, "Würth");
+
+    // Réimport avec une quantité différente : mouvement d'inventaire.
+    let csv2 = "code;nom;quantite\nV1;;20\n;Nouveau;3\n";
+    let r = b2.importer_produits_csv(csv2, None).await.unwrap();
+    assert_eq!((r.crees, r.modifies), (1, 1), "{:?}", r.erreurs);
+    let p = b2.produit_par_code("V1").await.unwrap().unwrap();
+    assert_eq!(p.quantite, 20.0);
+    assert_eq!(p.nom, "Vis 4x40; inox");
+}
+
+#[tokio::test]
+async fn sauvegarde_et_restauration() {
+    let dir = std::env::temp_dir().join(format!("scantock-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let b = Base::ouvrir(&dir.join("a.db")).await.unwrap();
+    b.creer_utilisateur(&DonneesUtilisateur {
+        nom: "Admin".into(),
+        pin: Some("1234".into()),
+        role: Role::Admin,
+    })
+    .await
+    .unwrap();
+    produit(&b, "SAUVE", 4.0).await;
+    let fichier = dir.join("sauvegarde.db");
+    b.sauvegarder(&fichier).await.unwrap();
+
+    let b2 = Base::ouvrir(&dir.join("b.db")).await.unwrap();
+    produit(&b2, "AUTRE", 1.0).await;
+    b2.restaurer(&fichier).await.unwrap();
+    assert!(b2.produit_par_code("SAUVE").await.unwrap().is_some());
+    assert!(b2.produit_par_code("AUTRE").await.unwrap().is_none());
+    assert_eq!(b2.nombre_utilisateurs().await.unwrap(), 1);
+
+    // Un fichier quelconque est refusé.
+    let faux = dir.join("faux.db");
+    std::fs::write(&faux, b"pas une base").unwrap();
+    assert!(b2.restaurer(&faux).await.is_err());
+    b.fermer().await;
+    b2.fermer().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nombres_francais() {
+    use crate::echanges::{lire_nombre, nombre_fr};
+    assert_eq!(nombre_fr(12.5), "12,5");
+    assert_eq!(nombre_fr(3.0), "3");
+    assert_eq!(lire_nombre("1 234,5"), Some(1234.5));
+    assert_eq!(lire_nombre("1.234,5"), Some(1234.5));
+    assert_eq!(lire_nombre("0.25"), Some(0.25));
+    assert_eq!(lire_nombre("abc"), None);
+}

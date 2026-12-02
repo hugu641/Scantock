@@ -1,0 +1,763 @@
+//! Routes de l'API REST (`/api/v1`).
+
+use std::collections::BTreeMap;
+
+use axum::body::Bytes;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use scantock_core::modeles::*;
+use scantock_core::Erreur;
+
+use crate::auth::{extraire_jeton, Auth, JsonFr};
+use crate::codes;
+use crate::erreur::{ApiErreur, ApiResultat};
+use crate::etat::{Etat, Evenement};
+
+/// Taille maximale d'une photo de produit.
+const TAILLE_MAX_PHOTO: usize = 8 * 1024 * 1024;
+
+/// Paramètres de requête avec erreurs en français.
+pub struct QueryFr<T>(pub T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for QueryFr<T> {
+    type Rejection = ApiErreur;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Query(v) = Query::<T>::from_request_parts(parts, state).await?;
+        Ok(QueryFr(v))
+    }
+}
+
+/// Paramètre de chemin avec erreurs en français.
+pub struct PathFr<T>(pub T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for PathFr<T> {
+    type Rejection = ApiErreur;
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Path(v) = Path::<T>::from_request_parts(parts, state).await?;
+        Ok(PathFr(v))
+    }
+}
+
+/// Construit le routeur de l'API.
+pub fn routes() -> Router<Etat> {
+    Router::new()
+        // Accès public
+        .route("/statut", get(statut))
+        .route("/installation", post(installation))
+        .route("/connexion", post(connexion))
+        .route("/qr/{fichier}", get(qr))
+        .route("/qr.svg", get(qr_texte))
+        .route("/code128/{fichier}", get(code128))
+        // Session
+        .route("/deconnexion", post(deconnexion))
+        .route("/moi", get(moi))
+        .route("/connexion-info", get(connexion_info))
+        .route("/tableau-de-bord", get(tableau_de_bord))
+        // Produits
+        .route("/produits", get(liste_produits).post(creer_produit))
+        .route("/produits/code/{code}", get(produit_par_code))
+        .route(
+            "/produits/{id}",
+            get(produit).put(modifier_produit).delete(supprimer_produit),
+        )
+        .route(
+            "/produits/{id}/mouvements",
+            post(mouvement).get(mouvements_produit),
+        )
+        .route(
+            "/produits/{id}/photo",
+            post(envoyer_photo).delete(supprimer_photo),
+        )
+        .route("/photos/{fichier}", get(photo))
+        .route("/codes/interne", post(code_interne))
+        // Mouvements
+        .route("/mouvements", get(liste_mouvements))
+        // Référentiels
+        .route("/categories", get(categories).post(creer_categorie))
+        .route(
+            "/categories/{id}",
+            put(modifier_categorie).delete(supprimer_categorie),
+        )
+        .route("/emplacements", get(emplacements).post(creer_emplacement))
+        .route(
+            "/emplacements/{id}",
+            put(modifier_emplacement).delete(supprimer_emplacement),
+        )
+        // Utilisateurs
+        .route("/utilisateurs", get(utilisateurs).post(creer_utilisateur))
+        .route(
+            "/utilisateurs/{id}",
+            put(modifier_utilisateur).delete(supprimer_utilisateur),
+        )
+        // Réglages
+        .route("/reglages", get(reglages).put(modifier_reglages))
+        // Échanges
+        .route("/export.csv", get(export_csv))
+        .route("/export-mouvements.csv", get(export_mouvements_csv))
+        .route("/import.csv", post(import_csv))
+        .route("/backup", get(sauvegarde))
+        .route("/restore", post(restauration))
+        .fallback(route_inconnue)
+}
+
+async fn route_inconnue() -> ApiErreur {
+    ApiErreur::introuvable("Route d'API inconnue")
+}
+
+// ------------------------------------------------------------------ Session
+
+/// Informations publiques : nécessaires à l'écran de connexion.
+async fn statut(State(etat): State<Etat>) -> ApiResultat<Json<Value>> {
+    let utilisateurs = etat.base.utilisateurs().await?;
+    let reglages = etat.base.reglages().await?;
+    Ok(Json(json!({
+        "application": "Scantock",
+        "version": env!("CARGO_PKG_VERSION"),
+        "initialise": !utilisateurs.is_empty(),
+        "nom_entreprise": reglages.get("nom_entreprise"),
+        "logo": reglages.get("logo"),
+        "utilisateurs": utilisateurs.iter().map(|u| json!({"id": u.id, "nom": u.nom, "role": u.role})).collect::<Vec<_>>(),
+        "clients": etat.nombre_clients(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct DemandeInstallation {
+    nom: String,
+    pin: String,
+    #[serde(default)]
+    nom_entreprise: Option<String>,
+}
+
+/// Création du premier administrateur (uniquement si aucun utilisateur n'existe).
+async fn installation(
+    State(etat): State<Etat>,
+    JsonFr(d): JsonFr<DemandeInstallation>,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    if etat.base.nombre_utilisateurs().await? > 0 {
+        return Err(ApiErreur::new(
+            StatusCode::CONFLICT,
+            "deja_initialise",
+            "Scantock est déjà installé",
+        ));
+    }
+    let u = etat
+        .base
+        .creer_utilisateur(&DonneesUtilisateur {
+            nom: d.nom,
+            pin: Some(d.pin),
+            role: Role::Admin,
+        })
+        .await?;
+    if let Some(n) = d.nom_entreprise.filter(|n| !n.trim().is_empty()) {
+        let mut r = BTreeMap::new();
+        r.insert("nom_entreprise".to_string(), n);
+        etat.base.modifier_reglages(&r).await?;
+    }
+    let jeton = etat.base.ouvrir_session(u.id).await?;
+    etat.diffuser(Evenement::Utilisateurs);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "jeton": jeton, "utilisateur": u })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct DemandeConnexion {
+    utilisateur_id: i64,
+    pin: String,
+}
+
+/// Connexion par code PIN : renvoie un jeton de session.
+async fn connexion(
+    State(etat): State<Etat>,
+    JsonFr(d): JsonFr<DemandeConnexion>,
+) -> ApiResultat<Json<Value>> {
+    etat.verifier_blocage(d.utilisateur_id)?;
+    match etat.base.verifier_pin(d.utilisateur_id, &d.pin).await {
+        Ok(u) => {
+            etat.noter_tentative(u.id, true);
+            let jeton = etat.base.ouvrir_session(u.id).await?;
+            // Nettoyage opportuniste des sessions expirées.
+            let _ = etat.base.purger_sessions().await;
+            Ok(Json(json!({ "jeton": jeton, "utilisateur": u })))
+        }
+        Err(Erreur::PinIncorrect) => {
+            etat.noter_tentative(d.utilisateur_id, false);
+            Err(Erreur::PinIncorrect.into())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn deconnexion(
+    State(etat): State<Etat>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResultat<StatusCode> {
+    if let Some(j) = extraire_jeton(&headers, &uri) {
+        etat.base.fermer_session(&j).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn moi(Auth(u): Auth) -> Json<Utilisateur> {
+    Json(u)
+}
+
+async fn connexion_info(State(etat): State<Etat>, _auth: Auth) -> Json<Value> {
+    Json(json!(etat.connexion))
+}
+
+async fn tableau_de_bord(
+    State(etat): State<Etat>,
+    _auth: Auth,
+) -> ApiResultat<Json<TableauDeBord>> {
+    Ok(Json(etat.base.tableau_de_bord().await?))
+}
+
+// ----------------------------------------------------------------- Produits
+
+async fn liste_produits(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    QueryFr(f): QueryFr<FiltreProduits>,
+) -> ApiResultat<Json<Vec<Produit>>> {
+    Ok(Json(etat.base.produits(&f).await?))
+}
+
+async fn produit(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<Json<Produit>> {
+    Ok(Json(etat.base.produit(id).await?))
+}
+
+async fn produit_par_code(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    PathFr(code): PathFr<String>,
+) -> ApiResultat<Json<Produit>> {
+    etat.base
+        .produit_par_code(&code)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiErreur::new(StatusCode::NOT_FOUND, "code_inconnu", "Code inconnu"))
+}
+
+async fn creer_produit(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<DonneesProduit>,
+) -> ApiResultat<(StatusCode, Json<Produit>)> {
+    let u = auth.exiger(Role::Utilisateur)?;
+    let p = etat.base.creer_produit(&d, Some(u)).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    if p.quantite > 0.0 {
+        // Le stock initial apparaît dans l'historique en direct.
+        if let Ok(page) = etat
+            .base
+            .mouvements(&FiltreMouvements {
+                produit_id: Some(p.id),
+                limite: Some(1),
+                ..Default::default()
+            })
+            .await
+        {
+            for m in page.mouvements {
+                etat.diffuser(Evenement::Mouvement(m));
+            }
+        }
+    }
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+async fn modifier_produit(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<DonneesProduit>,
+) -> ApiResultat<Json<Produit>> {
+    auth.exiger(Role::Utilisateur)?;
+    let p = etat.base.modifier_produit(id, &d).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok(Json(p))
+}
+
+async fn supprimer_produit(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    auth.exiger(Role::Utilisateur)?;
+    if let Some(photo) = etat.base.supprimer_produit(id).await? {
+        let _ = tokio::fs::remove_file(etat.dossier_photos().join(photo)).await;
+    }
+    etat.diffuser(Evenement::ProduitSupprime { id });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn mouvement(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<DemandeMouvement>,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    let u = auth.exiger(Role::Utilisateur)?;
+    let (m, p) = etat.base.enregistrer_mouvement(id, &d, Some(u)).await?;
+    etat.diffuser(Evenement::Mouvement(m.clone()));
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "mouvement": m, "produit": p })),
+    ))
+}
+
+async fn mouvements_produit(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    PathFr(id): PathFr<i64>,
+    QueryFr(mut f): QueryFr<FiltreMouvements>,
+) -> ApiResultat<Json<scantock_core::mouvements::PageMouvements>> {
+    f.produit_id = Some(id);
+    Ok(Json(etat.base.mouvements(&f).await?))
+}
+
+async fn code_interne(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Utilisateur)?;
+    Ok(Json(
+        json!({ "code": etat.base.prochain_code_interne().await? }),
+    ))
+}
+
+/// Détecte le format d'une image d'après ses premiers octets.
+fn format_image(octets: &[u8]) -> Option<&'static str> {
+    if octets.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if octets.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if octets.len() > 12 && &octets[0..4] == b"RIFF" && &octets[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+async fn envoyer_photo(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    corps: Bytes,
+) -> ApiResultat<Json<Produit>> {
+    auth.exiger(Role::Utilisateur)?;
+    if corps.len() > TAILLE_MAX_PHOTO {
+        return Err(ApiErreur::invalide("Photo trop volumineuse (8 Mo max.)"));
+    }
+    let ext = format_image(&corps).ok_or_else(|| {
+        ApiErreur::invalide("Format d'image non pris en charge (JPEG, PNG ou WebP)")
+    })?;
+    // Vérifie que le produit existe avant d'écrire le fichier.
+    etat.base.produit(id).await?;
+    let dossier = etat.dossier_photos();
+    tokio::fs::create_dir_all(&dossier).await?;
+    let nom = format!("{id}-{:08x}.{ext}", rand::random::<u32>());
+    tokio::fs::write(dossier.join(&nom), &corps).await?;
+    if let Some(ancienne) = etat.base.definir_photo(id, Some(&nom)).await? {
+        let _ = tokio::fs::remove_file(dossier.join(ancienne)).await;
+    }
+    let p = etat.base.produit(id).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok(Json(p))
+}
+
+async fn supprimer_photo(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<Json<Produit>> {
+    auth.exiger(Role::Utilisateur)?;
+    if let Some(ancienne) = etat.base.definir_photo(id, None).await? {
+        let _ = tokio::fs::remove_file(etat.dossier_photos().join(ancienne)).await;
+    }
+    let p = etat.base.produit(id).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok(Json(p))
+}
+
+async fn photo(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    PathFr(fichier): PathFr<String>,
+) -> ApiResultat<Response> {
+    // Nom de fichier strict : aucune traversée de répertoire possible.
+    if fichier.is_empty()
+        || fichier.len() > 64
+        || !fichier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        || fichier.starts_with('.')
+    {
+        return Err(ApiErreur::introuvable("Photo introuvable"));
+    }
+    let octets = tokio::fs::read(etat.dossier_photos().join(&fichier))
+        .await
+        .map_err(|_| ApiErreur::introuvable("Photo introuvable"))?;
+    let mime = mime_guess::from_path(&fichier).first_or_octet_stream();
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_string(),
+            ),
+        ],
+        octets,
+    )
+        .into_response())
+}
+
+// --------------------------------------------------------------- Mouvements
+
+async fn liste_mouvements(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    QueryFr(f): QueryFr<FiltreMouvements>,
+) -> ApiResultat<Json<scantock_core::mouvements::PageMouvements>> {
+    Ok(Json(etat.base.mouvements(&f).await?))
+}
+
+// ------------------------------------------------------------- Référentiels
+
+async fn categories(State(etat): State<Etat>, _auth: Auth) -> ApiResultat<Json<Vec<Categorie>>> {
+    Ok(Json(etat.base.categories().await?))
+}
+
+async fn creer_categorie(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<NouvelleCategorie>,
+) -> ApiResultat<(StatusCode, Json<Categorie>)> {
+    auth.exiger(Role::Utilisateur)?;
+    let c = etat.base.creer_categorie(&d).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok((StatusCode::CREATED, Json(c)))
+}
+
+async fn modifier_categorie(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<NouvelleCategorie>,
+) -> ApiResultat<Json<Categorie>> {
+    auth.exiger(Role::Utilisateur)?;
+    let c = etat.base.modifier_categorie(id, &d).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok(Json(c))
+}
+
+async fn supprimer_categorie(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    auth.exiger(Role::Admin)?;
+    etat.base.supprimer_categorie(id).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn emplacements(
+    State(etat): State<Etat>,
+    _auth: Auth,
+) -> ApiResultat<Json<Vec<Emplacement>>> {
+    Ok(Json(etat.base.emplacements().await?))
+}
+
+async fn creer_emplacement(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<NouvelEmplacement>,
+) -> ApiResultat<(StatusCode, Json<Emplacement>)> {
+    auth.exiger(Role::Utilisateur)?;
+    let e = etat.base.creer_emplacement(&d).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok((StatusCode::CREATED, Json(e)))
+}
+
+async fn modifier_emplacement(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<NouvelEmplacement>,
+) -> ApiResultat<Json<Emplacement>> {
+    auth.exiger(Role::Utilisateur)?;
+    let e = etat.base.modifier_emplacement(id, &d).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok(Json(e))
+}
+
+async fn supprimer_emplacement(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    auth.exiger(Role::Admin)?;
+    etat.base.supprimer_emplacement(id).await?;
+    etat.diffuser(Evenement::Referentiels);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------- Utilisateurs
+
+async fn utilisateurs(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Vec<Utilisateur>>> {
+    auth.exiger(Role::Admin)?;
+    Ok(Json(etat.base.utilisateurs().await?))
+}
+
+async fn creer_utilisateur(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<DonneesUtilisateur>,
+) -> ApiResultat<(StatusCode, Json<Utilisateur>)> {
+    auth.exiger(Role::Admin)?;
+    let u = etat.base.creer_utilisateur(&d).await?;
+    etat.diffuser(Evenement::Utilisateurs);
+    Ok((StatusCode::CREATED, Json(u)))
+}
+
+async fn modifier_utilisateur(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<DonneesUtilisateur>,
+) -> ApiResultat<Json<Utilisateur>> {
+    auth.exiger(Role::Admin)?;
+    let u = etat.base.modifier_utilisateur(id, &d).await?;
+    etat.diffuser(Evenement::Utilisateurs);
+    Ok(Json(u))
+}
+
+async fn supprimer_utilisateur(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    let moi = auth.exiger(Role::Admin)?;
+    if moi.id == id {
+        return Err(ApiErreur::invalide(
+            "Vous ne pouvez pas supprimer votre propre compte",
+        ));
+    }
+    etat.base.supprimer_utilisateur(id).await?;
+    etat.diffuser(Evenement::Utilisateurs);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ----------------------------------------------------------------- Réglages
+
+async fn reglages(
+    State(etat): State<Etat>,
+    _auth: Auth,
+) -> ApiResultat<Json<BTreeMap<String, String>>> {
+    Ok(Json(etat.base.reglages().await?))
+}
+
+async fn modifier_reglages(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(r): JsonFr<BTreeMap<String, String>>,
+) -> ApiResultat<Json<BTreeMap<String, String>>> {
+    auth.exiger(Role::Admin)?;
+    etat.base.modifier_reglages(&r).await?;
+    etat.diffuser(Evenement::Reglages);
+    Ok(Json(etat.base.reglages().await?))
+}
+
+// ------------------------------------------------------------ Codes visuels
+
+#[derive(Deserialize)]
+struct OptionsCode {
+    #[serde(default)]
+    taille: Option<u32>,
+    #[serde(default)]
+    texte: Option<String>,
+}
+
+/// Réponse SVG mise en cache (le contenu ne dépend que de l'URL).
+fn reponse_svg(svg: String) -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("image/svg+xml"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=86400"),
+            ),
+        ],
+        svg,
+    )
+        .into_response()
+}
+
+/// Retire l'extension `.svg` d'un nom de fichier demandé.
+fn sans_svg(fichier: &str) -> &str {
+    fichier.strip_suffix(".svg").unwrap_or(fichier)
+}
+
+async fn qr(
+    PathFr(fichier): PathFr<String>,
+    QueryFr(o): QueryFr<OptionsCode>,
+) -> ApiResultat<Response> {
+    let taille = o.taille.unwrap_or(200).clamp(50, 1000);
+    let svg = codes::qr_svg(sans_svg(&fichier), taille).map_err(ApiErreur::invalide)?;
+    Ok(reponse_svg(svg))
+}
+
+async fn qr_texte(QueryFr(o): QueryFr<OptionsCode>) -> ApiResultat<Response> {
+    let texte = o
+        .texte
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| ApiErreur::invalide("Paramètre « texte » manquant"))?;
+    let taille = o.taille.unwrap_or(200).clamp(50, 1000);
+    let svg = codes::qr_svg(&texte, taille).map_err(ApiErreur::invalide)?;
+    Ok(reponse_svg(svg))
+}
+
+async fn code128(
+    PathFr(fichier): PathFr<String>,
+    QueryFr(o): QueryFr<OptionsCode>,
+) -> ApiResultat<Response> {
+    // `?texte=0` masque le texte lisible sous les barres.
+    let avec_texte = o.texte.as_deref() != Some("0");
+    let svg = codes::code128_svg(sans_svg(&fichier), avec_texte).map_err(ApiErreur::invalide)?;
+    Ok(reponse_svg(svg))
+}
+
+// ------------------------------------------------------------------ Échanges
+
+/// Réponse en téléchargement de fichier.
+fn telechargement(contenu: impl Into<axum::body::Body>, mime: &str, nom: &str) -> Response {
+    let mut h = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str(mime) {
+        h.insert(header::CONTENT_TYPE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{nom}\"")) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    (h, contenu.into()).into_response()
+}
+
+fn horodatage() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M").to_string()
+}
+
+async fn export_csv(State(etat): State<Etat>, _auth: Auth) -> ApiResultat<Response> {
+    let csv = etat.base.exporter_produits_csv().await?;
+    Ok(telechargement(
+        csv,
+        "text/csv; charset=utf-8",
+        &format!("scantock-produits-{}.csv", horodatage()),
+    ))
+}
+
+async fn export_mouvements_csv(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    QueryFr(f): QueryFr<FiltreMouvements>,
+) -> ApiResultat<Response> {
+    let csv = etat.base.exporter_mouvements_csv(&f).await?;
+    Ok(telechargement(
+        csv,
+        "text/csv; charset=utf-8",
+        &format!("scantock-mouvements-{}.csv", horodatage()),
+    ))
+}
+
+/// Décode un fichier texte : UTF-8, sinon Windows-1252 (CSV « ANSI » d'Excel).
+pub fn decoder_texte(octets: &[u8]) -> String {
+    match std::str::from_utf8(octets) {
+        Ok(s) => s.to_string(),
+        Err(_) => octets
+            .iter()
+            .map(|&b| match b {
+                0x80 => '€',
+                0x8C => 'Œ',
+                0x9C => 'œ',
+                0x92 => '\'',
+                0x96 => '–',
+                0x97 => '—',
+                0x9F => 'Ÿ',
+                b => char::from(b),
+            })
+            .collect(),
+    }
+}
+
+async fn import_csv(
+    State(etat): State<Etat>,
+    auth: Auth,
+    corps: Bytes,
+) -> ApiResultat<Json<scantock_core::echanges::RapportImport>> {
+    let u = auth.exiger(Role::Utilisateur)?;
+    if corps.is_empty() {
+        return Err(ApiErreur::invalide("Fichier CSV vide"));
+    }
+    let texte = decoder_texte(&corps);
+    let rapport = etat.base.importer_produits_csv(&texte, Some(u)).await?;
+    etat.diffuser(Evenement::Recharger);
+    Ok(Json(rapport))
+}
+
+async fn sauvegarde(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Response> {
+    auth.exiger(Role::Admin)?;
+    let temp = tempfile::Builder::new()
+        .prefix("sauvegarde-")
+        .suffix(".db")
+        .tempfile_in(&etat.dossier_donnees)?;
+    let chemin = temp.path().to_path_buf();
+    // `VACUUM INTO` refuse d'écraser un fichier existant : on libère le nom.
+    drop(temp);
+    etat.base.sauvegarder(&chemin).await?;
+    let octets = tokio::fs::read(&chemin).await;
+    let _ = tokio::fs::remove_file(&chemin).await;
+    Ok(telechargement(
+        octets?,
+        "application/vnd.sqlite3",
+        &format!("scantock-sauvegarde-{}.db", horodatage()),
+    ))
+}
+
+async fn restauration(
+    State(etat): State<Etat>,
+    auth: Auth,
+    corps: Bytes,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    if !corps.starts_with(b"SQLite format 3\0") {
+        return Err(ApiErreur::invalide(
+            "Ce fichier n'est pas une sauvegarde Scantock valide",
+        ));
+    }
+    let temp = tempfile::Builder::new()
+        .prefix("restauration-")
+        .suffix(".db")
+        .tempfile_in(&etat.dossier_donnees)?;
+    tokio::fs::write(temp.path(), &corps).await?;
+    etat.base.restaurer(temp.path()).await?;
+    etat.diffuser(Evenement::Recharger);
+    Ok(Json(
+        json!({ "message": "Restauration terminée, reconnectez-vous" }),
+    ))
+}
