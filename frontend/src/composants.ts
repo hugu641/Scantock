@@ -1,8 +1,8 @@
 // Composants d'interface réutilisés par plusieurs pages.
 
 import { api, chargerImage } from "./api";
-import { champ, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
-import { devise, etat, peut, unites } from "./etat";
+import { champ, fenetre, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
+import { chargerReferentiels, devise, etat, peut, suiviPrix, unites } from "./etat";
 import { dateRelative, montant, nombre, t } from "./i18n";
 import { allerA } from "./navigation";
 import { bip, cameraDisponible, scannerCamera } from "./scanner";
@@ -103,7 +103,7 @@ export function ficheProduit(p: Produit, lienDetail = true): HTMLElement {
       h("h2", null, p.nom),
       h("div", { class: "discret code" }, p.codes.join(" · ")),
       h("div", { class: "etiquettes-ligne" }, pastilleCategorie(p), p.emplacement_nom ? h("span", null, `📍 ${p.emplacement_nom}`) : null),
-      p.prix_achat !== null ? h("div", { class: "discret petit" }, t("produit.prix_unitaire", { prix: montant(p.prix_achat, devise()) })) : null,
+      suiviPrix() && p.prix_achat !== null ? h("div", { class: "discret petit" }, t("produit.prix_unitaire", { prix: montant(p.prix_achat, devise()) })) : null,
       lienDetail ? h("a", { href: `#/produit/${p.id}`, class: "lien" }, t("produit.voir_fiche")) : null,
     ),
     h(
@@ -225,6 +225,59 @@ function ligneChamp(c: Champ, surSupprimer: (el: HTMLElement) => void): HTMLElem
   return el;
 }
 
+/**
+ * Liste déroulante de catégories ou d'emplacements, avec un bouton « + » pour en
+ * créer un nouveau sans quitter le formulaire.
+ */
+function listeAvecCreation(type: "categories" | "emplacements", select: HTMLSelectElement): HTMLElement {
+  const estCategorie = type === "categories";
+  const remplir = (choisi: string) => {
+    const elements = estCategorie ? etat.categories : etat.emplacements;
+    remplacer(
+      select,
+      h("option", { value: "" }, estCategorie ? t("produit.aucune") : t("produit.aucun")),
+      elements.map((e) => h("option", { value: String(e.id), props: { selected: String(e.id) === choisi } }, e.nom)),
+    );
+    select.value = choisi;
+  };
+  const creer = () => {
+    const nom = h("input", { type: "text", maxlength: "100", required: true });
+    const couleur = h("input", { type: "color", props: { value: "#0f766e" } });
+    const ok = h("button", { class: "btn btn-primaire", type: "submit" }, t("commun.creer"));
+    const f = fenetre(
+      t(`reglages.nouveau_${type}`),
+      h(
+        "form",
+        {
+          on: {
+            submit: (e) => {
+              e.preventDefault();
+              e.stopPropagation(); // ne pas soumettre le formulaire du produit
+              void occupe(ok, async () => {
+                const cree = await api<{ id: number }>("POST", `/${type}`, estCategorie ? { nom: nom.value, couleur: couleur.value } : { nom: nom.value });
+                await chargerReferentiels();
+                remplir(String(cree.id));
+                f.fermer();
+              });
+            },
+          },
+        },
+        champ(t("reglages.nom"), nom),
+        estCategorie ? champ(t("reglages.couleur"), couleur) : null,
+        h("div", { class: "actions" }, ok),
+      ),
+    );
+  };
+  return h(
+    "div",
+    { class: "ligne" },
+    select,
+    peut("utilisateur")
+      ? h("button", { class: "btn btn-rond", type: "button", title: t(`reglages.nouveau_${type}`), "aria-label": t(`reglages.nouveau_${type}`), on: { click: creer } }, icone("plus"))
+      : null,
+  );
+}
+
 /** Formulaire de création / modification de produit. */
 export function formulaireProduit(
   initial: Produit | null,
@@ -340,14 +393,20 @@ export function formulaireProduit(
       h("div", { class: "ligne" }, Object.assign(code, { id: "code-produit" }), scannerCode, genererCode),
       h("small", { class: "aide" }, t("produit.code_aide")),
     ),
-    h("div", { class: "grille-2" }, champ(t("produit.categorie"), categorie), champ(t("produit.emplacement"), emplacement)),
+    h(
+      "div",
+      { class: "grille-2" },
+      h("div", { class: "champ" }, h("label", { for: "categorie-produit" }, t("produit.categorie")), listeAvecCreation("categories", Object.assign(categorie, { id: "categorie-produit" }))),
+      h("div", { class: "champ" }, h("label", { for: "emplacement-produit" }, t("produit.emplacement")), listeAvecCreation("emplacements", Object.assign(emplacement, { id: "emplacement-produit" }))),
+    ),
     h(
       "div",
       { class: "grille-3" },
       creation ? champ(t("produit.quantite_initiale"), qte) : null,
       champ(t("produit.unite"), unite),
       champ(t("produit.seuil_min"), seuil, t("produit.seuil_aide")),
-      champ(t("produit.prix_achat", { devise: devise() }), prix),
+      // Masqué (mais conservé) si le suivi des prix est désactivé.
+      Object.assign(champ(t("produit.prix_achat", { devise: devise() }), prix), { hidden: !suiviPrix() }),
     ),
     champ(t("produit.description"), description),
     h(

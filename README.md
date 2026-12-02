@@ -33,8 +33,9 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
 - 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`.
 - 🖨️ **Étiquettes** QR code ou Code128, en planches A4 ou sur imprimante d'étiquettes (formats configurables).
-- ⚠️ **Alertes de stock bas** et tableau de bord : nombre d'articles, valeur du stock, ruptures, derniers mouvements.
-- 🧩 **Générique** : catégories, emplacements, unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos.
+- 🔔 **Alertes de stock bas sur les téléphones** (application gratuite ntfy) et/ou **par e-mail**, dès qu'un article passe sous son seuil.
+- 📊 Tableau de bord : nombre d'articles, ruptures, stock bas, derniers mouvements (valeur du stock en option).
+- 🧩 **Générique** : catégories et emplacements (créables directement depuis la fiche article), unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos, suivi des prix en option.
 - 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
 - 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
 - 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.
@@ -94,9 +95,19 @@ Le scan utilise la caméra native du téléphone (rapide, fonctionne sans HTTPS)
 
 Téléchargez l'`AppImage` (à rendre exécutable : `chmod +x Scantock*.AppImage`) ou le paquet `.deb` dans les [Releases](https://github.com/hugu641/Scantock/releases).
 
-### Serveur Linux (Debian, Ubuntu, Raspberry Pi…)
+### Serveur Linux (Debian, Ubuntu, Raspberry Pi…) — recommandé pour un poste allumé en permanence
 
-**Avec Docker** (recommandé) :
+**En une commande** :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hugu641/Scantock/main/scripts/installer-linux.sh | sudo bash
+```
+
+Le script télécharge la dernière version, installe Scantock comme **service système** (démarrage automatique à l'allumage du PC, redémarrage automatique en cas de problème), ouvre le pare-feu (ufw / firewalld) et affiche l'adresse à ouvrir. Relancer la même commande **met à jour** Scantock ; ajouter `--desinstaller` le retire (données conservées dans `/var/lib/scantock`), `--purger` supprime tout.
+
+> Le script installe la dernière version publiée dans les [Releases](https://github.com/hugu641/Scantock/releases). Tant qu'aucune version n'est publiée, utilisez Docker.
+
+**Avec Docker** :
 
 ```bash
 git clone https://github.com/hugu641/Scantock.git
@@ -163,6 +174,22 @@ WantedBy=multi-user.target
 ### Pourquoi HTTPS ? Pourquoi un avertissement ?
 
 Les navigateurs mobiles n'autorisent la caméra que sur une connexion sécurisée. Le serveur écoute donc en **HTTP sur 8080** et en **HTTPS sur 8443** avec un certificat **auto-signé** généré au premier lancement. La première fois, le navigateur affiche un avertissement : vérifiez que l'empreinte correspond à celle affichée par le serveur, puis acceptez. Pour éviter cet avertissement, fournissez un vrai certificat (voir `SCANTOCK_TLS_CERT` ci-dessous) ou utilisez l'application.
+
+## 🔔 Alertes de stock bas
+
+Sur chaque article, indiquez un **seuil minimum**. Quand un mouvement fait passer le stock à ce seuil ou en dessous, une alerte est envoyée (une seule fois, jusqu'à ce que le stock remonte).
+
+Configuration dans *Réglages › Alertes de stock bas* (administrateur) :
+
+- **Sur les téléphones, avec ntfy** (recommandé, gratuit et open source) :
+  1. cliquez sur *Créer un sujet* puis *Enregistrer* ;
+  2. installez l'application **ntfy** sur chaque téléphone (Play Store / App Store / F-Droid) ;
+  3. abonnez-vous au sujet (ou scannez le QR code affiché). Les alertes arrivent en notification instantanée.
+
+  L'adresse du sujet fait office de mot de passe : gardez-la pour vous. Vous pouvez aussi utiliser votre propre serveur ntfy.
+- **Par e-mail** : indiquez les destinataires et un serveur d'envoi SMTP (ex. Gmail : `smtp.gmail.com`, port 587, avec un « mot de passe d'application »).
+
+Le bouton *Envoyer une alerte de test* vérifie la configuration.
 
 ## 🔫 Scanner USB
 

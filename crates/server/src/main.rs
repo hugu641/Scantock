@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use clap::builder::FalseyValueParser;
 use clap::Parser;
 use qrcode::render::unicode;
 use qrcode::QrCode;
@@ -32,7 +33,7 @@ struct Arguments {
     https_port: u16,
 
     /// Désactive HTTPS (la caméra ne fonctionnera pas dans les navigateurs mobiles).
-    #[arg(long, env = "SCANTOCK_NO_HTTPS")]
+    #[arg(long, env = "SCANTOCK_NO_HTTPS", value_parser = FalseyValueParser::new())]
     no_https: bool,
 
     /// Certificat TLS (PEM) à utiliser à la place du certificat auto-signé.
@@ -44,7 +45,7 @@ struct Arguments {
     tls_key: Option<PathBuf>,
 
     /// Désactive l'annonce mDNS sur le réseau local.
-    #[arg(long, env = "SCANTOCK_NO_MDNS")]
+    #[arg(long, env = "SCANTOCK_NO_MDNS", value_parser = FalseyValueParser::new())]
     no_mdns: bool,
 
     /// URL(s) publiques à afficher dans le QR de connexion (séparées par des virgules),

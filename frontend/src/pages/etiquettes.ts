@@ -3,7 +3,7 @@
 import { api, requete, urlImage } from "../api";
 import { carteProduit, vide } from "../composants";
 import { champ, differer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
-import { devise, ecrireLocal, lireLocal, peut } from "../etat";
+import { devise, ecrireLocal, lireLocal, peut, suiviPrix } from "../etat";
 import { montant, t } from "../i18n";
 import type { Parametres } from "../main";
 import type { Produit } from "../types";
@@ -140,7 +140,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
 
   const etiquetteDe = (p: Produit): Etiquette => {
     const details: string[] = [];
-    if (o.prix && p.prix_achat !== null) details.push(montant(p.prix_achat, devise()));
+    if (o.prix && suiviPrix() && p.prix_achat !== null) details.push(montant(p.prix_achat, devise()));
     if (o.emplacement && p.emplacement_nom) details.push(p.emplacement_nom);
     return { code: p.code, nom: p.nom, detail: details.join(" · ") };
   };
@@ -425,7 +425,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
           champ(t("etiquettes.format"), format),
           zonePerso,
           champ(t("etiquettes.symbole"), symbole),
-          h("div", { class: "options-cases" }, caseOpt("nom", t("etiquettes.opt_nom")), caseOpt("texteCode", t("etiquettes.opt_code")), caseOpt("prix", t("etiquettes.opt_prix")), caseOpt("emplacement", t("etiquettes.opt_emplacement"))),
+          h("div", { class: "options-cases" }, caseOpt("nom", t("etiquettes.opt_nom")), caseOpt("texteCode", t("etiquettes.opt_code")), suiviPrix() ? caseOpt("prix", t("etiquettes.opt_prix")) : null, caseOpt("emplacement", t("etiquettes.opt_emplacement"))),
           h("div", { class: "grille-2" }, champ(t("etiquettes.copies"), copies), zoneDecalage),
           imprimer,
           h("p", { class: "discret petit" }, t("etiquettes.aide_impression")),

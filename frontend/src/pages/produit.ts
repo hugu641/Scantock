@@ -4,7 +4,7 @@
 import { api, apiFichier, chargerImage, ErreurApi, requete } from "../api";
 import { chargement, ficheProduit, formulaireProduit, ligneMouvement, panneauMouvement, vide } from "../composants";
 import { confirmer, h, icone, occupe, remplacer, toast, toastErreur } from "../dom";
-import { bus, devise, peut } from "../etat";
+import { bus, devise, peut, suiviPrix } from "../etat";
 import { dateHeure, montant, nombre, t } from "../i18n";
 import type { Parametres } from "../main";
 import { allerA, retour } from "../navigation";
@@ -105,8 +105,12 @@ export function pageProduit(conteneur: HTMLElement, params: Parametres): () => v
       [t("produit.categorie"), p.categorie_nom ?? "—"],
       [t("produit.emplacement"), p.emplacement_nom ?? "—"],
       [t("produit.seuil_min"), `${nombre(p.seuil_min)} ${p.unite}`],
-      [t("produit.prix_achat", { devise: devise() }), p.prix_achat === null ? "—" : montant(p.prix_achat, devise())],
-      [t("produit.valeur_stock"), p.prix_achat === null ? "—" : montant(p.prix_achat * p.quantite, devise())],
+      ...(suiviPrix()
+        ? ([
+            [t("produit.prix_achat", { devise: devise() }), p.prix_achat === null ? "—" : montant(p.prix_achat, devise())],
+            [t("produit.valeur_stock"), p.prix_achat === null ? "—" : montant(p.prix_achat * p.quantite, devise())],
+          ] as [string, string][])
+        : []),
       ...p.champs.map((c) => [c.cle, c.valeur] as [string, string]),
       [t("produit.cree_le"), dateHeure(p.cree_le)],
       [t("produit.modifie_le"), dateHeure(p.modifie_le)],

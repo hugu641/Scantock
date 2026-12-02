@@ -74,10 +74,16 @@ function sectionEntreprise(): HTMLElement {
       toastErreur(e);
     }
   });
+  const suiviPrix = h("input", { type: "checkbox", disabled: !admin, props: { checked: etat.reglages.suivi_prix === "1" } });
   const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
   enregistrer.addEventListener("click", () =>
     void occupe(enregistrer, async () => {
-      etat.reglages = await api("PUT", "/reglages", { nom_entreprise: nom.value, devise: devise.value, logo });
+      etat.reglages = await api("PUT", "/reglages", {
+        nom_entreprise: nom.value,
+        devise: devise.value,
+        logo,
+        suivi_prix: suiviPrix.checked ? "1" : "0",
+      });
       bus.emit("reglages");
       toast(t("reglages.enregistres"), "succes");
     }),
@@ -99,7 +105,106 @@ function sectionEntreprise(): HTMLElement {
         fichierLogo,
       ),
     ),
+    h("div", { class: "champ" }, h("label", { class: "case" }, suiviPrix, t("reglages.suivi_prix")), h("small", { class: "aide" }, t("reglages.suivi_prix_aide"))),
     admin ? h("div", { class: "actions" }, enregistrer) : h("p", { class: "discret petit" }, t("reglages.reserve_admin")),
+  );
+}
+
+// ------------------------------------------------------------- Alertes
+
+/** Configuration des alertes de stock bas (ntfy et e-mail). */
+function sectionAlertes(): HTMLElement {
+  const r = etat.reglages;
+  const champTexte = (cle: string, attrs: Record<string, string> = {}) =>
+    h("input", { type: "text", autocomplete: "off", ...attrs, props: { value: r[cle] ?? "" } });
+  const ntfy = champTexte("alerte_ntfy", { type: "url", placeholder: "https://ntfy.sh/mon-atelier-x7k2" });
+  const ntfyJeton = champTexte("alerte_ntfy_jeton", { type: "password" });
+  const emails = champTexte("alerte_emails", { placeholder: "chef@exemple.fr, magasin@exemple.fr" });
+  const smtpHote = champTexte("smtp_hote", { placeholder: "smtp.gmail.com" });
+  const smtpPort = champTexte("smtp_port", { inputmode: "numeric", placeholder: "587" });
+  const smtpSecurite = liste(
+    [
+      { valeur: "starttls", libelle: "STARTTLS (port 587)" },
+      { valeur: "tls", libelle: "TLS (port 465)" },
+      { valeur: "aucune", libelle: t("reglages.smtp_aucune") },
+    ],
+    r.smtp_securite || "starttls",
+  );
+  const smtpUtilisateur = champTexte("smtp_utilisateur", { autocomplete: "username" });
+  const smtpMdp = champTexte("smtp_mot_de_passe", { type: "password", autocomplete: "new-password" });
+  const smtpExpediteur = champTexte("smtp_expediteur", { placeholder: "stock@exemple.fr" });
+
+  // QR pour s'abonner depuis le téléphone (ouvre la page ntfy du sujet).
+  const qr = h("img", { class: "qr qr-ntfy", alt: t("reglages.ntfy_qr") });
+  const zoneQr = h("div", { class: "qr-connexion" }, qr, h("p", { class: "discret petit" }, t("reglages.ntfy_qr_aide")));
+  const majQr = () => {
+    const u = ntfy.value.trim();
+    zoneQr.hidden = !/^https?:\/\/.+\/.+/.test(u);
+    if (!zoneQr.hidden) chargerImage(qr, `/qr.svg${requete({ texte: u, taille: 220 })}`);
+  };
+  ntfy.addEventListener("change", majQr);
+  majQr();
+
+  const generer = h("button", { class: "btn btn-petit", type: "button" }, t("reglages.ntfy_generer"));
+  generer.addEventListener("click", () => {
+    const alea = Array.from(crypto.getRandomValues(new Uint8Array(6)), (o) => o.toString(36).padStart(2, "0")).join("").slice(0, 10);
+    ntfy.value = `https://ntfy.sh/scantock-${alea}`;
+    majQr();
+  });
+
+  const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
+  const valeurs = () => ({
+    alerte_ntfy: ntfy.value.trim(),
+    alerte_ntfy_jeton: ntfyJeton.value,
+    alerte_emails: emails.value.trim(),
+    smtp_hote: smtpHote.value.trim(),
+    smtp_port: smtpPort.value.trim(),
+    smtp_securite: smtpSecurite.value,
+    smtp_utilisateur: smtpUtilisateur.value.trim(),
+    smtp_mot_de_passe: smtpMdp.value,
+    smtp_expediteur: smtpExpediteur.value.trim(),
+  });
+  enregistrer.addEventListener("click", () =>
+    void occupe(enregistrer, async () => {
+      etat.reglages = await api("PUT", "/reglages", valeurs());
+      toast(t("reglages.enregistres"), "succes");
+    }),
+  );
+  const tester = h("button", { class: "btn" }, t("reglages.alertes_tester"));
+  tester.addEventListener("click", () =>
+    void occupe(tester, async () => {
+      // On enregistre d'abord pour tester la configuration affichée.
+      etat.reglages = await api("PUT", "/reglages", valeurs());
+      const res = await api<{ ntfy: string | null; email: string | null }>("POST", "/alertes/test");
+      for (const [canal, v] of [["ntfy", res.ntfy], ["e-mail", res.email]] as const) {
+        if (v === "ok") toast(t("reglages.alertes_ok", { canal }), "succes");
+        else if (v) toast(`${canal} : ${v}`, "erreur", 8000);
+      }
+    }),
+  );
+
+  return section(
+    t("reglages.alertes"),
+    "alerte",
+    h("p", { class: "discret petit" }, t("reglages.alertes_intro")),
+    h("h3", null, t("reglages.alertes_telephone")),
+    h("ol", { class: "petit etapes" }, h("li", null, t("reglages.ntfy_etape1")), h("li", null, t("reglages.ntfy_etape2")), h("li", null, t("reglages.ntfy_etape3"))),
+    h("div", { class: "champ" }, h("label", { for: "alerte-ntfy" }, t("reglages.ntfy_url")), h("div", { class: "ligne" }, Object.assign(ntfy, { id: "alerte-ntfy" }), generer)),
+    zoneQr,
+    h("details", null, h("summary", null, t("reglages.ntfy_avance")), champ(t("reglages.ntfy_jeton"), ntfyJeton, t("reglages.ntfy_jeton_aide"))),
+    h("h3", null, t("reglages.alertes_email")),
+    champ(t("reglages.alertes_destinataires"), emails, t("reglages.alertes_destinataires_aide")),
+    h(
+      "details",
+      null,
+      h("summary", null, t("reglages.smtp")),
+      h("p", { class: "discret petit" }, t("reglages.smtp_aide")),
+      h("div", { class: "grille-2" }, champ(t("reglages.smtp_hote"), smtpHote), champ(t("reglages.smtp_port"), smtpPort)),
+      champ(t("reglages.smtp_securite"), smtpSecurite),
+      h("div", { class: "grille-2" }, champ(t("reglages.smtp_utilisateur"), smtpUtilisateur), champ(t("reglages.smtp_mot_de_passe"), smtpMdp)),
+      champ(t("reglages.smtp_expediteur"), smtpExpediteur),
+    ),
+    h("div", { class: "actions" }, tester, enregistrer),
   );
 }
 
@@ -382,6 +487,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         "div",
         { class: "grille-reglages" },
         sectionEntreprise(),
+        peut("admin") ? sectionAlertes() : null,
         sectionApparence(),
         sectionConnexion(),
         sectionReferentiel<Categorie>("categories"),

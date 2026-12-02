@@ -3,7 +3,7 @@
 import { api, requete } from "../api";
 import { boutonLien, carteProduit, chargement, vide } from "../composants";
 import { differer, h, liste, remplacer, toastErreur } from "../dom";
-import { bus, ecrireLocal, etat, lireLocal, peut } from "../etat";
+import { bus, ecrireLocal, etat, lireLocal, peut, suiviPrix } from "../etat";
 import { t } from "../i18n";
 import type { Parametres } from "../main";
 import type { Produit } from "../types";
@@ -39,7 +39,7 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
       { valeur: "nom", libelle: t("stock.tri_nom") },
       { valeur: "quantite", libelle: t("stock.tri_quantite") },
       { valeur: "modifie_le:desc", libelle: t("stock.tri_recent") },
-      { valeur: "valeur:desc", libelle: t("stock.tri_valeur") },
+      ...(suiviPrix() ? [{ valeur: "valeur:desc", libelle: t("stock.tri_valeur") }] : []),
       { valeur: "code", libelle: t("stock.tri_code") },
       { valeur: "emplacement", libelle: t("stock.tri_emplacement") },
     ],

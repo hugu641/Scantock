@@ -19,6 +19,18 @@ pub const CLES_REGLAGES: &[&str] = &[
     "devise",
     "format_etiquette",
     "logo",
+    // « 1 » : suivi des prix d'achat et de la valeur du stock.
+    "suivi_prix",
+    // Alertes de stock bas.
+    "alerte_ntfy",
+    "alerte_ntfy_jeton",
+    "alerte_emails",
+    "smtp_hote",
+    "smtp_port",
+    "smtp_securite",
+    "smtp_utilisateur",
+    "smtp_mot_de_passe",
+    "smtp_expediteur",
 ];
 
 impl Base {
@@ -234,6 +246,20 @@ impl Base {
                         "La liste des unités ne peut pas être vide",
                     ));
                 }
+            }
+            if cle == "alerte_ntfy"
+                && !valeur.trim().is_empty()
+                && !(valeur.starts_with("https://") || valeur.starts_with("http://"))
+            {
+                return Err(Erreur::invalide(
+                    "L'adresse ntfy doit commencer par https:// (ex : https://ntfy.sh/mon-sujet)",
+                ));
+            }
+            if cle == "smtp_port"
+                && !valeur.trim().is_empty()
+                && valeur.trim().parse::<u16>().is_err()
+            {
+                return Err(Erreur::invalide("Port SMTP invalide"));
             }
             if cle == "logo" {
                 // Le logo est stocké en « data URL » d'image (redimensionnée côté client).

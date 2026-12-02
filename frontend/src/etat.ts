@@ -105,6 +105,11 @@ export function unites(): string[] {
   return ["pièce", "m", "kg", "L"];
 }
 
+/** Vrai si le suivi des prix d'achat et de la valeur du stock est activé. */
+export function suiviPrix(): boolean {
+  return etat.reglages.suivi_prix === "1";
+}
+
 /** Devise d'affichage. */
 export function devise(): string {
   return etat.reglages.devise || "EUR";

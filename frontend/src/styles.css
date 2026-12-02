@@ -2220,3 +2220,20 @@ pre.exemple {
   color: var(--entree);
   font-weight: 800;
 }
+
+.qr-ntfy {
+  width: 160px;
+  height: 160px;
+  background: #fff;
+  border-radius: var(--rayon-petit);
+  padding: 6px;
+}
+
+.etapes {
+  padding-left: 1.2rem;
+}
+
+.ligne-referentiel > .pastille {
+  flex: 0 1 auto;
+  margin-right: auto;
+}

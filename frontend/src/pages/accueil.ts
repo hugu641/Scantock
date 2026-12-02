@@ -3,7 +3,7 @@
 import { api } from "../api";
 import { carteProduit, chargement, ligneMouvement, vide } from "../composants";
 import { h, icone, remplacer, toastErreur } from "../dom";
-import { bus, devise, etat, peut } from "../etat";
+import { bus, devise, etat, peut, suiviPrix } from "../etat";
 import { montant, nombre, t } from "../i18n";
 import { allerA } from "../navigation";
 import { estOrdinateur } from "../appairage";
@@ -51,7 +51,7 @@ export function pageAccueil(conteneur: HTMLElement, _p: Parametres): () => void 
           "div",
           { class: "tuiles" },
           tuile(t("accueil.articles"), nombre(d.nb_produits), "", "stock"),
-          tuile(t("accueil.valeur"), montant(d.valeur_stock, devise())),
+          suiviPrix() ? tuile(t("accueil.valeur"), montant(d.valeur_stock, devise())) : null,
           tuile(t("accueil.stock_bas"), nombre(d.nb_stock_bas), d.nb_stock_bas ? "alerte" : "", "stock?stock_bas=1"),
           tuile(t("accueil.ruptures"), nombre(d.nb_ruptures), d.nb_ruptures ? "danger" : ""),
           tuile(t("accueil.mouvements_jour"), nombre(d.mouvements_aujourdhui), "", "historique"),

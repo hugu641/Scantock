@@ -6,6 +6,7 @@
 //! La bibliothèque est utilisée par le binaire `scantock-server` et par
 //! l'application Tauri en « mode serveur ».
 
+pub mod alertes;
 pub mod api;
 pub mod auth;
 pub mod codes;

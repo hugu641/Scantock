@@ -106,6 +106,7 @@ pub fn routes() -> Router<Etat> {
         )
         // Réglages
         .route("/reglages", get(reglages).put(modifier_reglages))
+        .route("/alertes/test", post(tester_alertes))
         // Échanges
         .route("/export.csv", get(export_csv))
         .route("/export-mouvements.csv", get(export_mouvements_csv))
@@ -321,6 +322,9 @@ async fn mouvement(
 ) -> ApiResultat<(StatusCode, Json<Value>)> {
     let u = auth.exiger(Role::Utilisateur)?;
     let (m, p) = etat.base.enregistrer_mouvement(id, &d, Some(u)).await?;
+    if crate::alertes::franchit_seuil(&p, m.stock_avant) {
+        crate::alertes::alerter_stock_bas(etat.base.clone(), p.clone());
+    }
     etat.diffuser(Evenement::Mouvement(m.clone()));
     etat.diffuser(Evenement::Produit(p.clone()));
     Ok((
@@ -571,22 +575,69 @@ async fn supprimer_utilisateur(
 
 // ----------------------------------------------------------------- Réglages
 
+/// Clés secrètes : jamais renvoyées en clair.
+const CLES_SECRETES: &[&str] = &["smtp_mot_de_passe", "alerte_ntfy_jeton"];
+
+/// Réglages visibles par un utilisateur : la configuration des alertes est réservée
+/// aux administrateurs, et les secrets sont masqués.
+fn reglages_visibles(mut r: BTreeMap<String, String>, admin: bool) -> BTreeMap<String, String> {
+    if !admin {
+        r.retain(|k, _| !k.starts_with("smtp_") && !k.starts_with("alerte_"));
+    }
+    for k in CLES_SECRETES {
+        if let Some(v) = r.get_mut(*k) {
+            if !v.is_empty() {
+                *v = crate::alertes::MASQUE.to_string();
+            }
+        }
+    }
+    r
+}
+
 async fn reglages(
     State(etat): State<Etat>,
-    _auth: Auth,
+    auth: Auth,
 ) -> ApiResultat<Json<BTreeMap<String, String>>> {
-    Ok(Json(etat.base.reglages().await?))
+    let admin = auth.0.role == Role::Admin;
+    Ok(Json(reglages_visibles(etat.base.reglages().await?, admin)))
 }
 
 async fn modifier_reglages(
     State(etat): State<Etat>,
     auth: Auth,
-    JsonFr(r): JsonFr<BTreeMap<String, String>>,
+    JsonFr(mut r): JsonFr<BTreeMap<String, String>>,
 ) -> ApiResultat<Json<BTreeMap<String, String>>> {
     auth.exiger(Role::Admin)?;
+    // Secret renvoyé masqué tel quel : on garde la valeur actuelle.
+    r.retain(|k, v| !(CLES_SECRETES.contains(&k.as_str()) && v == crate::alertes::MASQUE));
     etat.base.modifier_reglages(&r).await?;
     etat.diffuser(Evenement::Reglages);
-    Ok(Json(etat.base.reglages().await?))
+    Ok(Json(reglages_visibles(etat.base.reglages().await?, true)))
+}
+
+/// Envoie une alerte de test sur les canaux configurés.
+async fn tester_alertes(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let r = crate::alertes::envoyer(
+        &etat.base,
+        "Test des alertes Scantock",
+        "Les alertes de stock bas arriveront ici. 📦",
+        false,
+    )
+    .await;
+    if !r.configure() {
+        return Err(ApiErreur::invalide(
+            "Aucun canal d'alerte configuré (ntfy ou e-mail)",
+        ));
+    }
+    let texte = |x: &Option<Result<(), String>>| match x {
+        None => Value::Null,
+        Some(Ok(())) => json!("ok"),
+        Some(Err(e)) => json!(e),
+    };
+    Ok(Json(
+        json!({ "ntfy": texte(&r.ntfy), "email": texte(&r.email) }),
+    ))
 }
 
 // ------------------------------------------------------------ Codes visuels

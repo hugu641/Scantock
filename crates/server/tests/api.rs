@@ -527,3 +527,80 @@ async fn scan_distant_telephone_vers_pc() {
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn alerte_ntfy_quand_le_stock_passe_sous_le_seuil() {
+    use std::sync::{Arc, Mutex};
+    // Faux serveur ntfy : mémorise les notifications reçues.
+    let recues: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let r2 = recues.clone();
+    let faux_ntfy = Router::new().route(
+        "/",
+        axum::routing::post(move |axum::Json(v): axum::Json<Value>| {
+            let r = r2.clone();
+            async move {
+                r.lock().expect("verrou").push(v);
+                "ok"
+            }
+        }),
+    );
+    let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("port");
+    let port = ecoute.local_addr().expect("adresse").port();
+    tokio::spawn(async move {
+        let _ = axum::serve(ecoute, faux_ntfy).await;
+    });
+
+    let app = app().await;
+    let j = installer(&app).await;
+    let j = Some(j.as_str());
+    let (s, v) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        j,
+        Some(json!({"alerte_ntfy": format!("http://127.0.0.1:{port}/atelier"), "smtp_mot_de_passe": "secret"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    // Le mot de passe n'est jamais renvoyé en clair.
+    assert_eq!(v["smtp_mot_de_passe"], scantock_server::alertes::MASQUE);
+
+    let (_, p) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        j,
+        Some(json!({"code": "GANTS", "nom": "Gants", "quantite": 6, "seuil_min": 3})),
+    )
+    .await;
+    let url = format!("/api/v1/produits/{}/mouvements", p["id"]);
+    // 6 → 4 : au-dessus du seuil, pas d'alerte. 4 → 3 : alerte. 3 → 2 : déjà sous le seuil.
+    for q in [2, 1, 1] {
+        let (s, _) = appel(
+            &app,
+            "POST",
+            &url,
+            j,
+            Some(json!({"type": "sortie", "quantite": q})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+    for _ in 0..50 {
+        if !recues.lock().expect("verrou").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let recues = recues.lock().expect("verrou").clone();
+    assert_eq!(recues.len(), 1, "{recues:?}");
+    assert_eq!(recues[0]["topic"], "atelier");
+    assert_eq!(recues[0]["title"], "Stock bas : Gants");
+    assert!(recues[0]["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("il reste 3 pièce"));
+}
