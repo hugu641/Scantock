@@ -1,0 +1,28 @@
+# Serveur Scantock.
+#   docker compose up -d
+# puis ouvrez https://<ip-du-serveur>:8443 (ou http://<ip>:8080).
+
+services:
+  scantock:
+    build: .
+    image: scantock:local
+    # Pour utiliser l'image publiée au lieu de compiler, remplacez les deux lignes
+    # ci-dessus par :  image: ghcr.io/hugu641/scantock:latest
+    container_name: scantock
+    restart: unless-stopped
+    ports:
+      - "8080:8080" # HTTP
+      - "8443:8443" # HTTPS (nécessaire pour la caméra des navigateurs mobiles)
+    volumes:
+      - ./data:/data # base SQLite, photos, certificat
+    environment:
+      TZ: Europe/Paris
+      # Adresse affichée dans le QR de connexion (l'IP du conteneur n'est pas
+      # celle de la machine). Remplacez par l'IP de votre serveur :
+      # SCANTOCK_URL_PUBLIQUE: https://192.168.1.10:8443
+      # Certificat personnalisé (à placer dans ./data) :
+      # SCANTOCK_TLS_CERT: /data/cert.pem
+      # SCANTOCK_TLS_KEY: /data/key.pem
+    # Pour la découverte automatique (mDNS) par l'application, utilisez le réseau
+    # de l'hôte à la place de « ports » :
+    # network_mode: host

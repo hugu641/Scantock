@@ -38,7 +38,7 @@ export interface ServeurDecouvert {
   empreinte: string | null;
 }
 
-/** Réponse d'une requête relayée par l'application (HTTPS épinglé). */
+/** Réponse d'une requête relayée par la partie native de l'application. */
 export interface ReponseNative {
   statut: number;
   type_contenu: string;
@@ -59,9 +59,9 @@ export const natif = {
   infoServeurLocal: () => invoquer<InfoConnexion | null>("info_serveur_local"),
   decouvrir: (dureeMs = 3000) => invoquer<ServeurDecouvert[]>("decouvrir_serveurs", { dureeMs }),
   sonder: (url: string) => invoquer<{ empreinte: string | null; statut: unknown }>("sonder_serveur", { url }),
-  requete: (args: { methode: string; url: string; entetes: [string, string][]; corps: string | null; empreinte: string }) =>
-    invoquer<ReponseNative>("requete_epinglee", args),
-  wsConnecter: (url: string, empreinte: string) => invoquer<void>("ws_connecter", { url, empreinte }),
+  requete: (args: { methode: string; url: string; entetes: [string, string][]; corps: string | null; empreinte: string | null }) =>
+    invoquer<ReponseNative>("requete_native", args),
+  wsConnecter: (url: string, empreinte: string | null) => invoquer<void>("ws_connecter", { url, empreinte }),
   wsEnvoyer: (texte: string) => invoquer<void>("ws_envoyer", { texte }),
   wsFermer: () => invoquer<void>("ws_fermer"),
 };

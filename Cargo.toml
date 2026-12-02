@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/server"]
+members = ["crates/core", "crates/server", "app/src-tauri"]
 # `cargo build` à la racine ne compile que le cœur et le serveur :
 # l'application Tauri nécessite les bibliothèques système GTK/WebKit.
 default-members = ["crates/core", "crates/server"]

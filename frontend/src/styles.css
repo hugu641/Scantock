@@ -1101,8 +1101,14 @@ summary {
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 
-.tuiles > .tuile:nth-child(2) {
-  grid-column: span 1;
+.tuiles > .tuile:last-child:nth-child(odd) {
+  grid-column: span 2;
+}
+
+@media (min-width: 700px) {
+  .tuiles > .tuile:last-child:nth-child(odd) {
+    grid-column: auto;
+  }
 }
 
 /* ------------------------------------------------------ Listes produits */

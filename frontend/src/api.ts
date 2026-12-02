@@ -1,9 +1,10 @@
 // Client de l'API Scantock.
 //
 // Deux transports :
-// - `fetch` classique (navigateur, ou application en HTTP / mode serveur) ;
-// - requêtes relayées par la partie Rust de l'application quand le serveur est en
-//   HTTPS auto-signé : le certificat est alors vérifié par épinglage de son empreinte.
+// - `fetch` classique dans le navigateur (interface servie par le serveur) ;
+// - dans l'application Tauri, requêtes relayées par la partie Rust : pas de souci de
+//   CORS ni de contenu mixte, et en HTTPS auto-signé le certificat est vérifié par
+//   épinglage de son empreinte (lue dans le QR de connexion).
 
 import { estTauri, natif } from "./plateforme";
 import { t } from "./i18n";
@@ -35,9 +36,9 @@ export function urlServeur(): string {
   return base || window.location.origin;
 }
 
-/** Vrai si les requêtes passent par la partie native (HTTPS épinglé). */
-export function modeEpingle(): boolean {
-  return estTauri && empreinte !== null;
+/** Vrai si les requêtes passent par la partie native (application Tauri). */
+export function transportNatif(): boolean {
+  return estTauri && base !== "";
 }
 
 /** Empreinte épinglée. */
@@ -95,7 +96,7 @@ async function envoyer(
   if (jeton) entetes.push(["Authorization", `Bearer ${jeton}`]);
   if (typeContenu) entetes.push(["Content-Type", typeContenu]);
 
-  if (modeEpingle() && empreinte) {
+  if (transportNatif()) {
     const r = await natif.requete({
       methode,
       url,
@@ -190,7 +191,7 @@ const cacheImages = new Map<string, string>();
  * la partie native puis exposée en `blob:` (le navigateur intégré refuserait le certificat).
  */
 export async function urlImage(chemin: string, avecJeton = false): Promise<string> {
-  if (!modeEpingle()) return urlApi(chemin, avecJeton);
+  if (!transportNatif()) return urlApi(chemin, avecJeton);
   const existant = cacheImages.get(chemin);
   if (existant) return existant;
   const r = await envoyer("GET", chemin);

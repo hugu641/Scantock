@@ -1,0 +1,357 @@
+//! Application Scantock (Tauri 2) pour Windows, Linux et Android.
+//!
+//! Deux modes, choisis au premier lancement :
+//! - **serveur** : l'application lance le serveur Scantock intégré (base locale,
+//!   API, interface web pour les autres appareils du réseau) ;
+//! - **client** : l'application se connecte à un serveur existant.
+//!
+//! Toutes les requêtes de l'interface vers le serveur passent par les commandes
+//! ci-dessous (et non par le navigateur intégré), ce qui permet d'épingler le
+//! certificat HTTPS auto-signé du serveur.
+
+mod reseau;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::{mpsc, Mutex};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+
+use scantock_server::{InfoConnexion, Serveur};
+
+/// Erreur renvoyée à l'interface (texte en français).
+type Resultat<T> = Result<T, String>;
+
+fn texte_erreur(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// ------------------------------------------------------------ Configuration
+
+/// Configuration persistante de l'application.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConfigApp {
+    /// `serveur`, `client` ou `null` (premier lancement).
+    pub mode: Option<String>,
+    /// URL du serveur (mode client).
+    pub url: Option<String>,
+    /// Empreinte SHA-256 du certificat épinglé.
+    pub empreinte: Option<String>,
+}
+
+fn chemin_config(app: &AppHandle) -> Resultat<PathBuf> {
+    let dossier = app.path().app_config_dir().map_err(texte_erreur)?;
+    std::fs::create_dir_all(&dossier).map_err(texte_erreur)?;
+    Ok(dossier.join("config.json"))
+}
+
+#[tauri::command]
+fn lire_config(app: AppHandle) -> Resultat<ConfigApp> {
+    let chemin = chemin_config(&app)?;
+    match std::fs::read_to_string(&chemin) {
+        Ok(texte) => Ok(serde_json::from_str(&texte).unwrap_or_default()),
+        Err(_) => Ok(ConfigApp::default()),
+    }
+}
+
+#[tauri::command]
+fn ecrire_config(app: AppHandle, config: ConfigApp) -> Resultat<()> {
+    if let Some(m) = &config.mode {
+        if m != "serveur" && m != "client" {
+            return Err("Mode inconnu".into());
+        }
+    }
+    let texte = serde_json::to_string_pretty(&config).map_err(texte_erreur)?;
+    std::fs::write(chemin_config(&app)?, texte).map_err(texte_erreur)
+}
+
+// ------------------------------------------------------------ État partagé
+
+/// Connexion WebSocket native en cours.
+struct ConnexionWs {
+    envoi: mpsc::UnboundedSender<Message>,
+    tache: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct EtatApp {
+    serveur: Mutex<Option<Serveur>>,
+    ws: Mutex<Option<ConnexionWs>>,
+}
+
+// ------------------------------------------------------------ Mode serveur
+
+#[tauri::command]
+async fn demarrer_serveur(app: AppHandle, etat: State<'_, EtatApp>) -> Resultat<InfoConnexion> {
+    let mut serveur = etat.serveur.lock().await;
+    if let Some(s) = serveur.as_ref() {
+        return Ok(s.info.clone());
+    }
+    let dossier = app
+        .path()
+        .app_data_dir()
+        .map_err(texte_erreur)?
+        .join("serveur");
+    let config = scantock_server::Config {
+        dossier_donnees: dossier,
+        ..Default::default()
+    };
+    let s = scantock_server::demarrer(config)
+        .await
+        .map_err(|e| format!("Impossible de démarrer le serveur intégré : {e:#}"))?;
+    let info = s.info.clone();
+    *serveur = Some(s);
+    Ok(info)
+}
+
+#[tauri::command]
+async fn arreter_serveur(etat: State<'_, EtatApp>) -> Resultat<()> {
+    if let Some(s) = etat.serveur.lock().await.take() {
+        s.arreter().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn info_serveur_local(etat: State<'_, EtatApp>) -> Resultat<Option<InfoConnexion>> {
+    Ok(etat.serveur.lock().await.as_ref().map(|s| s.info.clone()))
+}
+
+// ------------------------------------------------------------ Découverte mDNS
+
+/// Serveur trouvé sur le réseau local.
+#[derive(Debug, Clone, Serialize)]
+struct ServeurDecouvert {
+    nom: String,
+    hote: String,
+    adresses: Vec<String>,
+    port_http: u16,
+    port_https: Option<u16>,
+    empreinte: Option<String>,
+}
+
+#[tauri::command]
+async fn decouvrir_serveurs(duree_ms: Option<u64>) -> Resultat<Vec<ServeurDecouvert>> {
+    let duree = Duration::from_millis(duree_ms.unwrap_or(3000).clamp(500, 15000));
+    tokio::task::spawn_blocking(move || {
+        let demon = mdns_sd::ServiceDaemon::new()
+            .map_err(|e| format!("Découverte réseau indisponible : {e}"))?;
+        let recepteur = demon
+            .browse(scantock_server::reseau::SERVICE_MDNS)
+            .map_err(texte_erreur)?;
+        let fin = std::time::Instant::now() + duree;
+        let mut trouves: BTreeMap<String, ServeurDecouvert> = BTreeMap::new();
+        while let Some(reste) = fin.checked_duration_since(std::time::Instant::now()) {
+            match recepteur.recv_timeout(reste) {
+                Ok(mdns_sd::ServiceEvent::ServiceResolved(s)) => {
+                    let mut adresses: Vec<String> =
+                        s.get_addresses_v4().iter().map(|a| a.to_string()).collect();
+                    adresses.sort();
+                    let nom = s
+                        .get_fullname()
+                        .split("._scantock")
+                        .next()
+                        .unwrap_or("Scantock")
+                        .replace("\\032", " ");
+                    let port_http = s
+                        .get_property_val_str("http")
+                        .and_then(|p| p.parse().ok())
+                        .unwrap_or(8080);
+                    trouves.insert(
+                        s.get_fullname().to_string(),
+                        ServeurDecouvert {
+                            nom,
+                            hote: s.get_hostname().trim_end_matches('.').to_string(),
+                            adresses,
+                            port_http,
+                            port_https: s
+                                .get_property_val_str("https")
+                                .and_then(|p| p.parse().ok()),
+                            empreinte: s.get_property_val_str("fp").map(str::to_string),
+                        },
+                    );
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = demon.shutdown();
+        Ok(trouves.into_values().collect())
+    })
+    .await
+    .map_err(texte_erreur)?
+}
+
+// ------------------------------------------------------------ Requêtes natives
+
+/// Réponse transmise à l'interface (corps en base64).
+#[derive(Serialize)]
+struct ReponseNative {
+    statut: u16,
+    type_contenu: String,
+    corps: String,
+}
+
+#[tauri::command]
+async fn requete_native(
+    methode: String,
+    url: String,
+    entetes: Vec<(String, String)>,
+    corps: Option<String>,
+    empreinte: Option<String>,
+) -> Resultat<ReponseNative> {
+    let corps = match corps {
+        Some(c) => B64.decode(c).map_err(texte_erreur)?,
+        None => Vec::new(),
+    };
+    let r = reseau::requete(&methode, &url, &entetes, corps, empreinte.as_deref())
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(ReponseNative {
+        statut: r.statut,
+        type_contenu: r.type_contenu,
+        corps: B64.encode(&r.corps),
+    })
+}
+
+#[derive(Serialize)]
+struct ResultatSonde {
+    empreinte: Option<String>,
+}
+
+#[tauri::command]
+async fn sonder_serveur(url: String) -> Resultat<ResultatSonde> {
+    let empreinte = reseau::sonder(&url).await.map_err(|e| format!("{e:#}"))?;
+    Ok(ResultatSonde { empreinte })
+}
+
+// ------------------------------------------------------------ WebSocket natif
+
+/// Message transmis à l'interface (événement `scantock-ws`).
+#[derive(Clone, Serialize)]
+struct MessageWs {
+    #[serde(rename = "type")]
+    type_message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    texte: Option<String>,
+}
+
+#[tauri::command]
+async fn ws_connecter(
+    app: AppHandle,
+    etat: State<'_, EtatApp>,
+    url: String,
+    empreinte: Option<String>,
+) -> Resultat<()> {
+    // Une seule connexion à la fois.
+    if let Some(c) = etat.ws.lock().await.take() {
+        c.tache.abort();
+    }
+    let requete = url.as_str().into_client_request().map_err(texte_erreur)?;
+    let uri = requete.uri().clone();
+    let (envoi, mut a_envoyer) = mpsc::unbounded_channel::<Message>();
+    let emettre = move |type_message: &'static str, texte: Option<String>| {
+        let _ = app.emit(
+            "scantock-ws",
+            MessageWs {
+                type_message,
+                texte,
+            },
+        );
+    };
+    let tache = tokio::spawn(async move {
+        let resultat: anyhow::Result<()> = async {
+            let (flux, _) = reseau::connecter(&uri, empreinte.as_deref()).await?;
+            let (ws, _) = tokio_tungstenite::client_async(requete, flux).await?;
+            emettre("ouvert", None);
+            let (mut sortie, mut entree) = ws.split();
+            loop {
+                tokio::select! {
+                    m = entree.next() => match m {
+                        Some(Ok(Message::Text(t))) => emettre("message", Some(t.to_string())),
+                        Some(Ok(Message::Close(_))) | None => break,
+                        Some(Ok(_)) => {}
+                        Some(Err(e)) => return Err(e.into()),
+                    },
+                    m = a_envoyer.recv() => match m {
+                        Some(m) => sortie.send(m).await?,
+                        None => break,
+                    },
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = resultat {
+            tracing::debug!("WebSocket fermé : {e:#}");
+        }
+        emettre("ferme", None);
+    });
+    *etat.ws.lock().await = Some(ConnexionWs { envoi, tache });
+    Ok(())
+}
+
+#[tauri::command]
+async fn ws_envoyer(etat: State<'_, EtatApp>, texte: String) -> Resultat<()> {
+    if let Some(c) = etat.ws.lock().await.as_ref() {
+        let _ = c.envoi.send(Message::Text(texte.into()));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn ws_fermer(etat: State<'_, EtatApp>) -> Resultat<()> {
+    if let Some(c) = etat.ws.lock().await.take() {
+        let _ = c.envoi.send(Message::Close(None));
+        // Laisse un court instant pour fermer proprement, puis interrompt.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            c.tache.abort();
+        });
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ Démarrage
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,mdns_sd=warn")),
+        )
+        .try_init();
+
+    let constructeur = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(EtatApp::default());
+    #[cfg(mobile)]
+    let constructeur = constructeur.plugin(tauri_plugin_barcode_scanner::init());
+
+    let resultat = constructeur
+        .invoke_handler(tauri::generate_handler![
+            lire_config,
+            ecrire_config,
+            demarrer_serveur,
+            arreter_serveur,
+            info_serveur_local,
+            decouvrir_serveurs,
+            requete_native,
+            sonder_serveur,
+            ws_connecter,
+            ws_envoyer,
+            ws_fermer,
+        ])
+        .run(tauri::generate_context!());
+    if let Err(e) = resultat {
+        eprintln!("Erreur au lancement de Scantock : {e}");
+    }
+}

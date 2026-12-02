@@ -1,6 +1,6 @@
 // Connexion temps réel (WebSocket) avec reconnexion automatique.
 
-import { modeEpingle, empreinteEpinglee, urlWebSocket } from "./api";
+import { empreinteEpinglee, transportNatif, urlWebSocket } from "./api";
 import { bus, etat } from "./etat";
 import { ecouterNatif, natif } from "./plateforme";
 import type { Evenement } from "./types";
@@ -70,9 +70,9 @@ function planifierReconnexion(): void {
 async function ouvrir(): Promise<void> {
   if (!actif) return;
   changerEtat("connexion");
-  if (modeEpingle()) {
+  if (transportNatif()) {
     try {
-      await natif.wsConnecter(urlWebSocket(), empreinteEpinglee() ?? "");
+      await natif.wsConnecter(urlWebSocket(), empreinteEpinglee());
     } catch {
       surFermeture();
     }
@@ -91,7 +91,7 @@ async function ouvrir(): Promise<void> {
 }
 
 function envoyer(texte: string): void {
-  if (modeEpingle()) {
+  if (transportNatif()) {
     natif.wsEnvoyer(texte).catch(() => undefined);
   } else if (socket?.readyState === WebSocket.OPEN) {
     socket.send(texte);
@@ -103,7 +103,7 @@ export async function demarrerTempsReel(): Promise<void> {
   arreterTempsReel();
   actif = true;
   tentative = 0;
-  if (modeEpingle() && !detacherNatif) {
+  if (transportNatif() && !detacherNatif) {
     // La partie Rust relaie l'état et les messages de son WebSocket.
     detacherNatif = await ecouterNatif<{ type: string; texte?: string }>("scantock-ws", (m) => {
       if (m.type === "ouvert") surOuverture();
@@ -117,7 +117,7 @@ export async function demarrerTempsReel(): Promise<void> {
     if (etatCourant !== "connecte") return;
     if (Date.now() - dernierMessage > 70000) {
       // Plus rien reçu depuis longtemps : on force la reconnexion.
-      if (modeEpingle()) natif.wsFermer().catch(() => undefined);
+      if (transportNatif()) natif.wsFermer().catch(() => undefined);
       else socket?.close();
       return;
     }
@@ -130,7 +130,7 @@ export function arreterTempsReel(): void {
   actif = false;
   clearTimeout(minuteurReconnexion);
   clearInterval(minuteurPing);
-  if (modeEpingle()) natif.wsFermer().catch(() => undefined);
+  if (transportNatif()) natif.wsFermer().catch(() => undefined);
   socket?.close();
   socket = null;
   changerEtat("deconnecte");

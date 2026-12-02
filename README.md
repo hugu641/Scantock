@@ -1,21 +1,322 @@
 # 📦 Scantock
 
-Scantock est une application web de gestion de stock auto-hébergée, pensée pour les petits ateliers et commerces.
-Scannez un code-barres ou un QR code avec la caméra de votre téléphone ou un scanner USB, ajoutez ou retirez du stock en un clic, et tous les appareils du réseau voient la mise à jour instantanément.
+Scantock est une application de gestion de stock open source et auto-hébergée. Scannez codes-barres et QR codes avec votre téléphone, un PC ou un scanner USB, et suivez votre stock en temps réel sur tous vos appareils, pour n'importe quel atelier, commerce ou entrepôt.
+
+[![CI](https://github.com/hugu641/Scantock/actions/workflows/ci.yml/badge.svg)](https://github.com/hugu641/Scantock/actions/workflows/ci.yml)
+![Licence MIT](https://img.shields.io/badge/licence-MIT-blue)
+![Rust](https://img.shields.io/badge/Rust-Axum%20%2B%20Tauri%202-orange)
+
+---
+
+## Sommaire
+
+- [Fonctionnalités](#-fonctionnalités)
+- [Captures d'écran](#-captures-décran)
+- [Principe de fonctionnement](#-principe-de-fonctionnement)
+- [Installation](#-installation)
+- [Premier lancement](#-premier-lancement)
+- [Scanner USB](#-scanner-usb)
+- [Configuration du serveur](#-configuration-du-serveur)
+- [Sauvegarde et restauration](#-sauvegarde-et-restauration)
+- [API REST](#-api-rest)
+- [Compilation depuis les sources](#-compilation-depuis-les-sources)
+- [Architecture du code](#-architecture-du-code)
+- [Licence](#-licence)
 
 ## ✨ Fonctionnalités
-- 📱 Scan avec la caméra du téléphone (dans le navigateur, sans appli à installer)
-- 🔫 Compatible avec les scanners USB 1D/2D (mode clavier)
-- 🔄 Synchronisation en temps réel entre tous les appareils
-- ➕➖ Entrées, sorties et inventaire avec historique complet
-- ⚠️ Alertes de stock bas
-- 🏷️ Génération et impression d'étiquettes QR
-- 📤 Export CSV
-- 🐳 Installation en une commande avec Docker
+
+- 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration.
+- 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
+- ⚡ **Mode rafale** : scannez les articles à la suite pour un inventaire rapide, ou des entrées / sorties à la chaîne.
+- 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
+- ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
+- 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`.
+- 🖨️ **Étiquettes** QR code ou Code128, en planches A4 ou sur imprimante d'étiquettes (formats configurables).
+- ⚠️ **Alertes de stock bas** et tableau de bord : nombre d'articles, valeur du stock, ruptures, derniers mouvements.
+- 🧩 **Générique** : catégories, emplacements, unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos.
+- 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
+- 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
+- 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.
+- 🔒 HTTPS intégré (certificat auto-signé généré au premier lancement ou certificat personnalisé), auto-hébergé : vos données restent chez vous.
+
+## 🖼️ Captures d'écran
+
+| Tableau de bord (mobile) | Fiche produit | Étiquettes |
+| :---: | :---: | :---: |
+| ![Tableau de bord](docs/captures/accueil-mobile.png) | ![Fiche produit](docs/captures/produit.png) | ![Étiquettes](docs/captures/etiquettes.png) |
+
+| Stock (thème sombre) | Scan par caméra | Connexion par PIN |
+| :---: | :---: | :---: |
+| ![Stock](docs/captures/stock-sombre.png) | ![Scan](docs/captures/scan.png) | ![Connexion](docs/captures/connexion-mobile.png) |
+
+## 🧭 Principe de fonctionnement
+
+Plusieurs appareils partagent **le même stock en temps réel** :
+
+```
+            ┌──────────────────────────────┐
+            │  Serveur Scantock            │  ← base SQLite + API + interface web
+            │  (PC, Raspberry Pi, NAS,     │     HTTP :8080 / HTTPS :8443
+            │   Docker, ou l'app en mode   │
+            │   serveur)                   │
+            └──────┬───────────┬───────────┘
+                   │           │  WebSocket temps réel
+      ┌────────────┘           └───────────────┐
+      ▼                                        ▼
+ 📱 App Android (mode client)        💻 Navigateur / app Windows (mode client)
+```
+
+- Le **serveur Scantock** contient la base de données et l'API. Il sert aussi l'**interface web** : n'importe quel navigateur fonctionne sans rien installer.
+- L'**application Scantock** (`.exe` Windows, Linux, APK Android) propose deux modes au premier lancement :
+  1. **Mode serveur** : l'application héberge elle-même le stock et lance le serveur intégré sur le réseau local. Pratique pour un PC fixe.
+  2. **Mode client** : l'application se connecte à un serveur existant (détection automatique sur le réseau, saisie de l'adresse ou **scan du QR de connexion**).
 
 ## 🚀 Installation
-git clone https://github.com/hugu641/Scantock.git
-cd Scantock
-docker compose up -d
 
-Puis ouvrez `https://<ip-du-serveur>:3443` sur votre téléphone ou votre PC.
+### Windows
+
+1. Téléchargez `Scantock_x.y.z_x64-setup.exe` (ou le `.msi`) dans les [Releases](https://github.com/hugu641/Scantock/releases).
+2. Lancez l'installateur, puis ouvrez **Scantock**.
+3. Choisissez le mode (voir [Premier lancement](#-premier-lancement)).
+
+> En mode serveur, Windows peut demander d'autoriser Scantock dans le pare-feu : acceptez pour les **réseaux privés**, sinon les autres appareils ne pourront pas se connecter.
+
+### Android
+
+1. Téléchargez `Scantock-vx.y.z.apk` dans les [Releases](https://github.com/hugu641/Scantock/releases) depuis le téléphone.
+2. Ouvrez le fichier et autorisez l'installation depuis cette source si Android le demande.
+3. Au premier lancement, choisissez **Se connecter à un serveur** puis **Scanner le QR de connexion**.
+
+Le scan utilise la caméra native du téléphone (rapide, fonctionne sans HTTPS).
+
+### Linux (application)
+
+Téléchargez l'`AppImage` (à rendre exécutable : `chmod +x Scantock*.AppImage`) ou le paquet `.deb` dans les [Releases](https://github.com/hugu641/Scantock/releases).
+
+### Serveur Linux (Debian, Ubuntu, Raspberry Pi…)
+
+**Avec Docker** (recommandé) :
+
+```bash
+git clone https://github.com/hugu641/Scantock.git
+```
+
+```bash
+cd Scantock
+```
+
+```bash
+docker compose up -d
+```
+
+Puis ouvrez `https://<ip-du-serveur>:8443` (ou `http://<ip-du-serveur>:8080`). Les données sont dans `./data`.
+Pour que le QR de connexion affiche la bonne adresse, décommentez `SCANTOCK_URL_PUBLIQUE` dans `docker-compose.yml`.
+Une image prête à l'emploi est aussi publiée sur `ghcr.io/hugu641/scantock` (amd64 et arm64).
+
+**Avec le binaire** : téléchargez `scantock-server-…-linux-x86_64.tar.gz` (ou `arm64` pour Raspberry Pi 4/5) dans les Releases, puis :
+
+```bash
+tar xzf scantock-server-*-linux-*.tar.gz
+```
+
+```bash
+./scantock-server-*/scantock-server --data-dir /var/lib/scantock
+```
+
+Au démarrage, le serveur affiche ses adresses, l'empreinte de son certificat et un **QR de connexion directement dans le terminal**.
+
+<details>
+<summary>Exemple de service systemd</summary>
+
+```ini
+# /etc/systemd/system/scantock.service
+[Unit]
+Description=Scantock - gestion de stock
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=scantock
+ExecStart=/usr/local/bin/scantock-server --data-dir /var/lib/scantock
+Restart=on-failure
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target
+```
+
+</details>
+
+## 🏁 Premier lancement
+
+1. **Choisissez le mode** (application uniquement) :
+   - **Héberger le stock ici (mode serveur)** sur le PC principal ;
+   - **Se connecter à un serveur (mode client)** sur les autres appareils.
+2. **Créez le compte administrateur** : nom de l'entreprise, votre nom et un code PIN (4 à 8 chiffres).
+3. **Connectez les autres appareils** : sur le serveur, ouvrez *Réglages › Connexion des appareils*. Un QR code s'affiche :
+   - avec l'**appareil photo** d'un téléphone, il ouvre l'interface web dans le navigateur ;
+   - avec l'**application Scantock** (*Scanner le QR de connexion*), il configure le serveur **et épingle son certificat** (l'empreinte SHA-256 est incluse dans le QR) : la connexion HTTPS est alors sécurisée sans avertissement.
+   Les applications détectent aussi automatiquement les serveurs du réseau local (mDNS).
+4. Ajoutez vos utilisateurs dans *Utilisateurs*, vos catégories et emplacements dans *Réglages*, puis scannez !
+
+### Pourquoi HTTPS ? Pourquoi un avertissement ?
+
+Les navigateurs mobiles n'autorisent la caméra que sur une connexion sécurisée. Le serveur écoute donc en **HTTP sur 8080** et en **HTTPS sur 8443** avec un certificat **auto-signé** généré au premier lancement. La première fois, le navigateur affiche un avertissement : vérifiez que l'empreinte correspond à celle affichée par le serveur, puis acceptez. Pour éviter cet avertissement, fournissez un vrai certificat (voir `SCANTOCK_TLS_CERT` ci-dessous) ou utilisez l'application.
+
+## 🔫 Scanner USB
+
+Les scanners de codes-barres USB (ou Bluetooth) se comportent comme un clavier : Scantock détecte la frappe très rapide terminée par *Entrée*, sur n'importe quelle page. Sur la page **Scanner**, le champ de saisie reste en permanence actif.
+
+> ⚠️ **Réglez votre scanner en clavier AZERTY / French.** Par défaut, la plupart des scanners « tapent » en QWERTY : sur un PC français, `3017620422003` deviendrait `"à&é...`. Scannez le code de configuration **« French keyboard » / « AZERTY »** dans la notice de votre scanner.
+> Scantock corrige automatiquement les codes purement numériques mal tapés, mais pas les codes contenant des lettres.
+
+Vérifiez aussi que le scanner envoie bien un **suffixe Entrée (CR)** après chaque code (réglage par défaut de presque tous les modèles).
+
+## ⚙️ Configuration du serveur
+
+Toutes les options s'utilisent en argument ou en variable d'environnement :
+
+| Option | Variable | Défaut | Description |
+| --- | --- | --- | --- |
+| `--data-dir` | `SCANTOCK_DATA_DIR` | `data` | Dossier des données (base, photos, certificat) |
+| `--bind` | `SCANTOCK_BIND` | `0.0.0.0` | Adresse d'écoute |
+| `--http-port` | `SCANTOCK_HTTP_PORT` | `8080` | Port HTTP |
+| `--https-port` | `SCANTOCK_HTTPS_PORT` | `8443` | Port HTTPS |
+| `--no-https` | `SCANTOCK_NO_HTTPS` | — | Désactive HTTPS |
+| `--tls-cert` | `SCANTOCK_TLS_CERT` | — | Certificat PEM personnalisé (ex. Let's Encrypt) |
+| `--tls-key` | `SCANTOCK_TLS_KEY` | — | Clé privée PEM correspondante |
+| `--no-mdns` | `SCANTOCK_NO_MDNS` | — | Désactive l'annonce sur le réseau local |
+| `--url-publique` | `SCANTOCK_URL_PUBLIQUE` | — | Adresse(s) affichée(s) dans le QR de connexion |
+| — | `RUST_LOG` | `info` | Niveau de journalisation |
+
+Contenu du dossier de données :
+
+```
+data/
+├── scantock.db        base SQLite (mode WAL)
+├── photos/            photos des produits
+└── tls/               certificat auto-signé (cert.pem, key.pem)
+```
+
+## 💾 Sauvegarde et restauration
+
+- **En un clic** : *Réglages › Sauvegarde › Télécharger une sauvegarde* produit un fichier `.db` cohérent (même pendant l'utilisation). *Restaurer* remplace toutes les données ; les appareils doivent ensuite se reconnecter.
+- **En ligne de commande** : `curl -H "Authorization: Bearer <jeton>" https://<serveur>:8443/api/v1/backup -k -o sauvegarde.db`
+- **Sauvegarde complète** : copiez le dossier `data/` (serveur arrêté), qui contient aussi les photos et le certificat.
+- **CSV** : *Réglages › Import / export* exporte produits et mouvements pour Excel, et importe une liste de produits (colonne obligatoire : `nom` ; reconnues : `code`, `description`, `categorie`, `emplacement`, `unite`, `quantite`, `seuil_min`, `prix_achat`, `codes_secondaires`, `champs`).
+
+## 🔌 API REST
+
+Préfixe `/api/v1`, JSON, messages d'erreur en français avec les codes HTTP appropriés :
+
+```json
+{ "erreur": "Stock insuffisant : 2 pièce disponible(s), 5 demandé(s)", "code": "stock_insuffisant" }
+```
+
+Authentification : `POST /connexion` avec `{"utilisateur_id": 1, "pin": "1234"}` renvoie un `jeton` à passer dans l'en-tête `Authorization: Bearer <jeton>` (ou en paramètre `?jeton=` pour le WebSocket et les téléchargements).
+
+| Méthode | Route | Description |
+| --- | --- | --- |
+| `GET` | `/statut` | Informations publiques (version, utilisateurs pour l'écran de connexion) |
+| `POST` | `/installation` | Création du premier administrateur |
+| `POST` | `/connexion`, `/deconnexion` | Ouverture / fermeture de session |
+| `GET` | `/moi` | Utilisateur connecté |
+| `GET` `POST` | `/produits` | Liste (filtres `q`, `categorie_id`, `emplacement_id`, `stock_bas`, `tri`, `ordre`) / création |
+| `GET` `PUT` `DELETE` | `/produits/:id` | Détail / modification / suppression |
+| `GET` | `/produits/code/:code` | Recherche par code (principal ou secondaire) |
+| `POST` | `/produits/:id/mouvements` | Mouvement : `{"type": "entree"｜"sortie"｜"inventaire"｜"transfert", "quantite": 2, "note": "…", "emplacement_id": 3}` |
+| `POST` `DELETE` | `/produits/:id/photo` | Photo (JPEG, PNG ou WebP brut) |
+| `GET` | `/mouvements` | Historique (filtres `type`, `produit_id`, `q`, `depuis`, `jusqua`, `limite`, `decalage`) |
+| `GET` `POST` `PUT` `DELETE` | `/categories`, `/emplacements`, `/utilisateurs` | Référentiels et utilisateurs |
+| `GET` `PUT` | `/reglages` | Réglages (nom de l'entreprise, unités, logo…) |
+| `POST` | `/codes/interne` | Réserve le prochain code interne `STK-000001` |
+| `GET` | `/qr/:code.svg`, `/code128/:code.svg` | Images SVG des codes |
+| `GET` | `/tableau-de-bord` | Statistiques |
+| `GET` | `/export.csv`, `/export-mouvements.csv` | Exports CSV |
+| `POST` | `/import.csv` | Import CSV |
+| `GET` `POST` | `/backup`, `/restore` | Sauvegarde / restauration |
+| `GET` | `/connexion-info` | Adresses et empreinte du certificat |
+| `GET` | `/ws` | WebSocket temps réel |
+
+Exemple :
+
+```bash
+curl -s -X POST http://localhost:8080/api/v1/produits/12/mouvements \
+  -H "Authorization: Bearer $JETON" -H "Content-Type: application/json" \
+  -d '{"type": "sortie", "quantite": 3, "note": "Chantier Martin"}'
+```
+
+## 🛠️ Compilation depuis les sources
+
+Prérequis communs : [Rust](https://rustup.rs) (stable) et [Node.js](https://nodejs.org) 20 ou plus.
+
+**Interface web + serveur** :
+
+```bash
+npm ci --prefix frontend && npm run build --prefix frontend
+```
+
+```bash
+cargo run --release -p scantock-server
+```
+
+L'interface compilée (`frontend/dist`) est intégrée au binaire. Pour développer l'interface avec rechargement à chaud : `cargo run -p scantock-server` dans un terminal et `npm run dev --prefix frontend` dans un autre (http://localhost:5173, l'API est relayée vers le port 8080).
+
+**Tests et qualité** :
+
+```bash
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+**Application de bureau** (Tauri 2) — sous Linux, installez d'abord les dépendances système :
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libsoup-3.0-dev patchelf
+```
+
+```bash
+npm ci --prefix frontend && npm ci --prefix app
+```
+
+```bash
+cd app && npx tauri build
+```
+
+Sous Windows, il faut les « Microsoft C++ Build Tools » et WebView2 (déjà présent sur Windows 10/11). Les installateurs sont produits dans `target/release/bundle/`.
+
+**Application Android** : installez Android Studio (ou le SDK en ligne de commande), le **NDK** et un JDK 17, définissez `ANDROID_HOME` et `NDK_HOME`, ajoutez les cibles Rust :
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+```
+
+```bash
+cd app && npx tauri android init && npx tauri android build --apk
+```
+
+L'APK non signé est produit dans `app/src-tauri/gen/android/app/build/outputs/apk/`. Le script `scripts/signer-apk.sh` le signe (voir les secrets à configurer dans `.github/workflows/release.yml`).
+
+**Publier une version** : poussez un tag `vX.Y.Z`. Le workflow *Release* produit tous les installateurs, les binaires serveur x86_64 / arm64, l'APK signé et l'image Docker.
+
+## 🧱 Architecture du code
+
+```
+Scantock/
+├── Cargo.toml              workspace Cargo
+├── crates/core/            modèles, base SQLite (sqlx, migrations), logique de stock
+├── crates/server/          serveur Axum : API, WebSocket, HTTPS, mDNS, interface intégrée
+├── frontend/               interface TypeScript + Vite (web et application)
+├── app/                    application Tauri 2 (src-tauri : mode serveur, mode client,
+│                           requêtes HTTPS épinglées, découverte mDNS, scan natif Android)
+├── Dockerfile, docker-compose.yml
+└── .github/workflows/      CI (fmt, clippy, tests) et publication
+```
+
+- Les mouvements sont appliqués dans une **transaction** SQLite (verrou d'écriture pris immédiatement) : deux appareils qui scannent en même temps ne peuvent pas désynchroniser le stock.
+- Les codes PIN sont hachés avec **Argon2** ; seule l'empreinte SHA-256 des jetons de session est stockée ; les tentatives de PIN sont limitées.
+- L'interface n'insère jamais de données avec `innerHTML` (pas de XSS) et une politique CSP stricte est appliquée.
+- Les textes de l'interface sont centralisés dans `frontend/src/i18n/fr.ts` : pour ajouter l'anglais, créez `en.ts` avec les mêmes clés.
+
+## 📄 Licence
+
+[MIT](LICENSE) — utilisation, modification et redistribution libres.
