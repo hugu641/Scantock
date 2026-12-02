@@ -2,6 +2,6 @@ target/
 **/node_modules/
 frontend/dist/
 data/
-app/
 .git/
 *.db
+app/
