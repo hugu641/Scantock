@@ -1,0 +1,10 @@
+# Fins de ligne : normalisées en LF dans le dépôt.
+* text=auto eol=lf
+# Scripts exécutés sous Linux : toujours LF, même extraits sous Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+# Fichiers binaires
+*.png binary
+*.ico binary
+*.icns binary
+*.db binary

@@ -48,7 +48,8 @@ RUN apt-get update \
     && mkdir -p /data && chown scantock:scantock /data
 COPY --from=serveur /scantock-server /usr/local/bin/scantock-server
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 0755 /usr/local/bin/entrypoint.sh
+# Retire d'éventuelles fins de ligne Windows (CRLF) ajoutées par Git sous Windows.
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod 0755 /usr/local/bin/entrypoint.sh
 ENV SCANTOCK_DATA_DIR=/data \
     SCANTOCK_HTTP_PORT=8080 \
     SCANTOCK_HTTPS_PORT=8443 \
