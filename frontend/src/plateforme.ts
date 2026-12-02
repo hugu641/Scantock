@@ -1,0 +1,121 @@
+// Détection de la plateforme (navigateur ou application Tauri) et accès aux
+// commandes natives de l'application.
+
+import type { InfoConnexion } from "./types";
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+/** Vrai dans l'application Tauri (Windows, Linux, Android). */
+export const estTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Vrai sur Android (application ou navigateur). */
+export const estAndroid = /android/i.test(navigator.userAgent);
+
+/** Vrai sur un appareil mobile (Android dans l'application Tauri). */
+export const estMobileTauri = estTauri && estAndroid;
+
+/** Configuration persistante de l'application Tauri. */
+export interface ConfigApp {
+  /** `null` au premier lancement. */
+  mode: "serveur" | "client" | null;
+  /** URL du serveur (mode client). */
+  url: string | null;
+  /** Empreinte SHA-256 du certificat épinglé (mode client HTTPS). */
+  empreinte: string | null;
+}
+
+/** Serveur découvert sur le réseau local (mDNS). */
+export interface ServeurDecouvert {
+  nom: string;
+  hote: string;
+  adresses: string[];
+  port_http: number;
+  port_https: number | null;
+  empreinte: string | null;
+}
+
+/** Réponse d'une requête relayée par l'application (HTTPS épinglé). */
+export interface ReponseNative {
+  statut: number;
+  type_contenu: string;
+  corps: string; // base64
+}
+
+async function invoquer<T>(commande: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(commande, args);
+}
+
+/** Commandes natives de l'application Tauri. */
+export const natif = {
+  lireConfig: () => invoquer<ConfigApp>("lire_config"),
+  ecrireConfig: (config: ConfigApp) => invoquer<void>("ecrire_config", { config }),
+  demarrerServeur: () => invoquer<InfoConnexion>("demarrer_serveur"),
+  arreterServeur: () => invoquer<void>("arreter_serveur"),
+  infoServeurLocal: () => invoquer<InfoConnexion | null>("info_serveur_local"),
+  decouvrir: (dureeMs = 3000) => invoquer<ServeurDecouvert[]>("decouvrir_serveurs", { dureeMs }),
+  sonder: (url: string) => invoquer<{ empreinte: string | null; statut: unknown }>("sonder_serveur", { url }),
+  requete: (args: { methode: string; url: string; entetes: [string, string][]; corps: string | null; empreinte: string }) =>
+    invoquer<ReponseNative>("requete_epinglee", args),
+  wsConnecter: (url: string, empreinte: string) => invoquer<void>("ws_connecter", { url, empreinte }),
+  wsEnvoyer: (texte: string) => invoquer<void>("ws_envoyer", { texte }),
+  wsFermer: () => invoquer<void>("ws_fermer"),
+};
+
+/** Écoute un événement émis par la partie Rust de l'application. */
+export async function ecouterNatif<T>(evenement: string, fn: (charge: T) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<T>(evenement, (e) => fn(e.payload));
+}
+
+/** Ouvre une URL dans le navigateur du système (téléchargements depuis l'application). */
+export async function ouvrirExterne(url: string): Promise<void> {
+  if (estTauri) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else {
+    window.open(url, "_blank", "noopener");
+  }
+}
+
+/** Scan natif via la caméra (Android). Renvoie `null` si annulé. */
+export async function scanNatif(): Promise<string | null> {
+  const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+  let permission = await scanner.checkPermissions();
+  if (permission !== "granted") permission = await scanner.requestPermissions();
+  if (permission !== "granted") throw new Error("Permission caméra refusée");
+  const F = scanner.Format;
+  const resultat = await scanner.scan({
+    windowed: false,
+    formats: [
+      F.QRCode,
+      F.EAN13,
+      F.EAN8,
+      F.UPC_A,
+      F.UPC_E,
+      F.Code128,
+      F.Code39,
+      F.Code93,
+      F.Codabar,
+      F.ITF,
+      F.DataMatrix,
+      F.Aztec,
+      F.PDF417,
+    ],
+  });
+  return resultat?.content ?? null;
+}
+
+/** Annule un scan natif en cours. */
+export async function annulerScanNatif(): Promise<void> {
+  try {
+    const scanner = await import("@tauri-apps/plugin-barcode-scanner");
+    await scanner.cancel();
+  } catch {
+    /* rien à annuler */
+  }
+}

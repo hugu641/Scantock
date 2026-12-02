@@ -1,0 +1,395 @@
+// Composants d'interface réutilisés par plusieurs pages.
+
+import { api, chargerImage } from "./api";
+import { champ, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
+import { devise, etat, peut, unites } from "./etat";
+import { dateRelative, montant, nombre, t } from "./i18n";
+import { allerA } from "./navigation";
+import { bip, cameraDisponible, scannerCamera } from "./scanner";
+import type { Champ, DonneesProduit, Mouvement, Produit, TypeMouvement } from "./types";
+
+/** Libellé et icône d'un type de mouvement. */
+export function infoMouvement(type: TypeMouvement): { libelle: string; icone: string; signe: string } {
+  switch (type) {
+    case "entree":
+      return { libelle: t("mouvement.entree"), icone: "plus", signe: "+" };
+    case "sortie":
+      return { libelle: t("mouvement.sortie"), icone: "moins", signe: "−" };
+    case "inventaire":
+      return { libelle: t("mouvement.inventaire"), icone: "inventaire", signe: "=" };
+    default:
+      return { libelle: t("mouvement.transfert"), icone: "transfert", signe: "→" };
+  }
+}
+
+/** Pastille de catégorie colorée. */
+export function pastilleCategorie(p: { categorie_nom: string | null; categorie_couleur: string | null }): HTMLElement | null {
+  if (!p.categorie_nom) return null;
+  const couleur = /^#[0-9a-f]{6}$/i.test(p.categorie_couleur ?? "") ? p.categorie_couleur! : "#64748b";
+  return h("span", { class: "pastille", style: `--c:${couleur}` }, p.categorie_nom);
+}
+
+/** Quantité avec unité. */
+export function quantite(q: number, unite: string): string {
+  return `${nombre(q)} ${unite}`;
+}
+
+/** Ligne d'historique. */
+export function ligneMouvement(m: Mouvement, afficherProduit = true): HTMLElement {
+  const info = infoMouvement(m.type);
+  let detail: string;
+  if (m.type === "transfert") detail = `${m.emplacement_source ?? "—"} → ${m.emplacement_dest ?? "—"}`;
+  else if (m.type === "inventaire") detail = t("mouvement.detail_inventaire", { avant: nombre(m.stock_avant), apres: nombre(m.stock_apres) });
+  else detail = `${info.signe}${nombre(m.quantite)} (${nombre(m.stock_avant)} → ${nombre(m.stock_apres)})`;
+  const contenu = h(
+    "div",
+    { class: "mouvement-texte" },
+    afficherProduit ? h("strong", null, m.produit_nom) : null,
+    h("span", { class: "mouvement-detail" }, `${info.libelle} · ${detail}`),
+    h(
+      "span",
+      { class: "discret petit" },
+      [dateRelative(m.date), m.utilisateur_nom ? ` · ${m.utilisateur_nom}` : "", m.note ? ` · « ${m.note} »` : ""].join(""),
+    ),
+  );
+  const attrs = { class: `ligne-mouvement type-${m.type}`, title: new Date(m.date).toLocaleString() };
+  const pastille = h("span", { class: "icone-mouvement" }, icone(info.icone));
+  if (afficherProduit && m.produit_id) {
+    return h("a", { ...attrs, href: `#/produit/${m.produit_id}` }, pastille, contenu);
+  }
+  return h("div", attrs, pastille, contenu);
+}
+
+/** Miniature photo d'un produit. */
+export function miniature(p: Produit, classe = "miniature"): HTMLElement {
+  if (p.photo) {
+    return chargerImage(h("img", { class: classe, alt: "", loading: "lazy" }), `/photos/${encodeURIComponent(p.photo)}`, true);
+  }
+  return h("span", { class: `${classe} miniature-vide` }, icone("stock"));
+}
+
+/** Carte produit pour les listes. */
+export function carteProduit(p: Produit): HTMLElement {
+  return h(
+    "a",
+    { class: `carte-produit${p.stock_bas ? " stock-bas" : ""}${p.quantite <= 0 ? " rupture" : ""}`, href: `#/produit/${p.id}` },
+    miniature(p),
+    h(
+      "div",
+      { class: "carte-produit-texte" },
+      h("strong", { class: "carte-produit-nom" }, p.nom),
+      h("span", { class: "discret petit code" }, p.code),
+      h("div", { class: "etiquettes-ligne" }, pastilleCategorie(p), p.emplacement_nom ? h("span", { class: "discret petit" }, `📍 ${p.emplacement_nom}`) : null),
+    ),
+    h(
+      "div",
+      { class: "carte-produit-qte" },
+      h("span", { class: "qte" }, nombre(p.quantite)),
+      h("span", { class: "unite" }, p.unite),
+      p.stock_bas ? h("span", { class: "badge-alerte" }, p.quantite <= 0 ? t("stock.rupture") : t("stock.bas")) : null,
+    ),
+  );
+}
+
+/** Fiche résumée d'un produit (après un scan, en tête de la page produit). */
+export function ficheProduit(p: Produit, lienDetail = true): HTMLElement {
+  return h(
+    "div",
+    { class: `fiche-produit${p.stock_bas ? " stock-bas" : ""}` },
+    miniature(p, "photo-fiche"),
+    h(
+      "div",
+      { class: "fiche-texte" },
+      h("h2", null, p.nom),
+      h("div", { class: "discret code" }, p.codes.join(" · ")),
+      h("div", { class: "etiquettes-ligne" }, pastilleCategorie(p), p.emplacement_nom ? h("span", null, `📍 ${p.emplacement_nom}`) : null),
+      p.prix_achat !== null ? h("div", { class: "discret petit" }, t("produit.prix_unitaire", { prix: montant(p.prix_achat, devise()) })) : null,
+      lienDetail ? h("a", { href: `#/produit/${p.id}`, class: "lien" }, t("produit.voir_fiche")) : null,
+    ),
+    h(
+      "div",
+      { class: "fiche-stock" },
+      h("span", { class: "qte-grande" }, nombre(p.quantite)),
+      h("span", { class: "unite" }, p.unite),
+      p.stock_bas ? h("span", { class: "badge-alerte" }, t("stock.seuil", { seuil: nombre(p.seuil_min) })) : null,
+    ),
+  );
+}
+
+/** Sélecteur de quantité avec boutons − / +. */
+export function selecteurQuantite(initiale = 1, pas = 1): { el: HTMLElement; valeur: () => number; definir: (v: number) => void } {
+  const champSaisie = h("input", {
+    type: "number",
+    inputmode: "decimal",
+    min: "0",
+    step: "any",
+    class: "qte-saisie",
+    "aria-label": t("mouvement.quantite"),
+    props: { value: String(initiale) },
+  });
+  const lire = () => {
+    const v = parseFloat(champSaisie.value.replace(",", "."));
+    return Number.isFinite(v) ? v : 0;
+  };
+  const definir = (v: number) => {
+    champSaisie.value = String(Math.max(0, Math.round(v * 1000) / 1000));
+  };
+  const el = h(
+    "div",
+    { class: "selecteur-qte" },
+    h("button", { class: "btn btn-rond", type: "button", "aria-label": t("mouvement.moins"), on: { click: () => definir(lire() - pas) } }, icone("moins")),
+    champSaisie,
+    h("button", { class: "btn btn-rond", type: "button", "aria-label": t("mouvement.plus"), on: { click: () => definir(lire() + pas) } }, icone("plus")),
+  );
+  champSaisie.addEventListener("focus", () => champSaisie.select());
+  return { el, valeur: lire, definir };
+}
+
+/**
+ * Panneau d'actions de stock : quantité, Entrée / Sortie / Inventaire, transfert, note.
+ * `surFait` reçoit le produit mis à jour.
+ */
+export function panneauMouvement(p: Produit, surFait: (p: Produit) => void): HTMLElement {
+  if (!peut("utilisateur")) {
+    return h("p", { class: "discret" }, t("mouvement.lecture_seule"));
+  }
+  const qte = selecteurQuantite(1);
+  const note = h("input", { type: "text", maxlength: "500", placeholder: t("mouvement.note_placeholder") });
+  const emplacement = liste(
+    [{ valeur: "", libelle: t("mouvement.choisir_emplacement") }, ...etat.emplacements.filter((e) => e.id !== p.emplacement_id).map((e) => ({ valeur: String(e.id), libelle: e.nom }))],
+    "",
+  );
+
+  const envoyer = (type: TypeMouvement, bouton: HTMLButtonElement) =>
+    occupe(bouton, async () => {
+      const corps: Record<string, unknown> = { type, quantite: qte.valeur(), note: note.value };
+      if (type === "transfert") {
+        if (!emplacement.value) throw new Error(t("mouvement.choisir_emplacement"));
+        corps.emplacement_id = Number(emplacement.value);
+        corps.quantite = 0;
+      }
+      try {
+        const r = await api<{ produit: Produit; mouvement: Mouvement }>("POST", `/produits/${p.id}/mouvements`, corps);
+        bip(true);
+        const info = infoMouvement(type);
+        toast(
+          type === "transfert"
+            ? t("mouvement.transfert_ok", { dest: r.produit.emplacement_nom ?? "" })
+            : t("mouvement.ok", { type: info.libelle, stock: quantite(r.produit.quantite, r.produit.unite) }),
+          "succes",
+        );
+        note.value = "";
+        surFait(r.produit);
+      } catch (e) {
+        bip(false);
+        throw e;
+      }
+    });
+
+  const bouton = (type: TypeMouvement, classe: string) => {
+    const info = infoMouvement(type);
+    const b: HTMLButtonElement = h("button", { class: `btn btn-mouvement ${classe}`, type: "button" }, icone(info.icone), h("span", null, info.libelle));
+    b.addEventListener("click", () => void envoyer(type, b));
+    return b;
+  };
+  const transfert = h("button", { class: "btn", type: "button" }, icone("transfert"), t("mouvement.deplacer"));
+  transfert.addEventListener("click", () => void envoyer("transfert", transfert));
+
+  return h(
+    "div",
+    { class: "panneau-mouvement" },
+    qte.el,
+    h("div", { class: "boutons-mouvement" }, bouton("entree", "btn-entree"), bouton("sortie", "btn-sortie"), bouton("inventaire", "btn-inventaire")),
+    h("p", { class: "discret petit centre" }, t("mouvement.aide_inventaire")),
+    h(
+      "details",
+      { class: "options-mouvement" },
+      h("summary", null, t("mouvement.options")),
+      champ(t("mouvement.note"), note),
+      etat.emplacements.length
+        ? h("div", { class: "champ" }, h("label", null, t("mouvement.deplacer_vers")), h("div", { class: "ligne" }, emplacement, transfert))
+        : null,
+    ),
+  );
+}
+
+/** Ligne de champ personnalisé éditable. */
+function ligneChamp(c: Champ, surSupprimer: (el: HTMLElement) => void): HTMLElement {
+  const el: HTMLElement = h(
+    "div",
+    { class: "ligne champ-perso" },
+    h("input", { type: "text", class: "cle", placeholder: t("produit.champ_cle"), maxlength: "100", props: { value: c.cle } }),
+    h("input", { type: "text", class: "valeur", placeholder: t("produit.champ_valeur"), maxlength: "2000", props: { value: c.valeur } }),
+  );
+  el.appendChild(h("button", { class: "btn-icone", type: "button", "aria-label": t("commun.supprimer"), on: { click: () => surSupprimer(el) } }, icone("supprimer")));
+  return el;
+}
+
+/** Formulaire de création / modification de produit. */
+export function formulaireProduit(
+  initial: Produit | null,
+  prerempli: Partial<DonneesProduit>,
+  surEnregistre: (p: Produit) => void,
+  surAnnuler?: () => void,
+): HTMLElement {
+  const creation = !initial;
+  const v = <T,>(a: T | undefined, b: T): T => (a === undefined ? b : a);
+  const code = h("input", { type: "text", maxlength: "200", autocomplete: "off", "data-scan": "1", props: { value: v(prerempli.code ?? undefined, initial?.code ?? "") } });
+  const nom = h("input", { type: "text", maxlength: "200", required: true, props: { value: v(prerempli.nom, initial?.nom ?? "") } });
+  const description = h("textarea", { rows: "2", maxlength: "5000", props: { value: initial?.description ?? "" } });
+  const categorie = liste(
+    [{ valeur: "", libelle: t("produit.aucune") }, ...etat.categories.map((c) => ({ valeur: String(c.id), libelle: c.nom }))],
+    initial?.categorie_id ? String(initial.categorie_id) : "",
+  );
+  const emplacement = liste(
+    [{ valeur: "", libelle: t("produit.aucun") }, ...etat.emplacements.map((e) => ({ valeur: String(e.id), libelle: e.nom }))],
+    initial?.emplacement_id ? String(initial.emplacement_id) : "",
+  );
+  const listeUnites = unites();
+  if (initial && !listeUnites.includes(initial.unite)) listeUnites.push(initial.unite);
+  const unite = liste(listeUnites.map((u) => ({ valeur: u, libelle: u })), initial?.unite ?? listeUnites[0]);
+  const qte = h("input", { type: "number", inputmode: "decimal", min: "0", step: "any", props: { value: String(prerempli.quantite ?? 0) } });
+  const seuil = h("input", { type: "number", inputmode: "decimal", min: "0", step: "any", props: { value: String(initial?.seuil_min ?? 0) } });
+  const prix = h("input", { type: "number", inputmode: "decimal", min: "0", step: "0.01", props: { value: initial?.prix_achat ?? "" } });
+  const secondaires = h("textarea", {
+    rows: "2",
+    "data-scan": "1",
+    placeholder: t("produit.codes_secondaires_aide"),
+    props: { value: initial ? initial.codes.filter((c) => c !== initial.code).join("\n") : "" },
+  });
+  const zoneChamps = h("div", { class: "champs-perso" });
+  const ajouterChamp = (c: Champ) => zoneChamps.appendChild(ligneChamp(c, (el) => el.remove()));
+  (initial?.champs ?? []).forEach(ajouterChamp);
+
+  const genererCode = h("button", { class: "btn", type: "button", title: t("produit.generer_code_aide") }, t("produit.generer_code"));
+  genererCode.addEventListener("click", () =>
+    void occupe(genererCode, async () => {
+      const r = await api<{ code: string }>("POST", "/codes/interne");
+      code.value = r.code;
+    }),
+  );
+  const scannerCode = cameraDisponible()
+    ? h(
+        "button",
+        {
+          class: "btn-icone",
+          type: "button",
+          "aria-label": t("scan.scanner_code"),
+          on: {
+            click: () =>
+              void scannerCamera({
+                surCode: (c) => {
+                  code.value = c;
+                },
+              }).catch((e) => toast(String(e?.message ?? e), "erreur")),
+          },
+        },
+        icone("camera"),
+      )
+    : null;
+
+  const enregistrer = h("button", { class: "btn btn-primaire btn-large", type: "submit" }, creation ? t("produit.creer") : t("commun.enregistrer"));
+  const nombreOuNull = (s: string) => {
+    const x = parseFloat(s.replace(",", "."));
+    return Number.isFinite(x) ? x : null;
+  };
+  const form: HTMLFormElement = h(
+    "form",
+    {
+      class: "formulaire",
+      on: {
+        submit: (e) => {
+          e.preventDefault();
+          void occupe(enregistrer, async () => {
+            const champs: Champ[] = Array.from(zoneChamps.querySelectorAll<HTMLElement>(".champ-perso"))
+              .map((l) => ({
+                cle: (l.querySelector(".cle") as HTMLInputElement).value.trim(),
+                valeur: (l.querySelector(".valeur") as HTMLInputElement).value.trim(),
+              }))
+              .filter((c) => c.cle);
+            const donnees: DonneesProduit = {
+              code: code.value.trim() || null,
+              codes_secondaires: secondaires.value
+                .split(/[\n,;]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+              nom: nom.value,
+              description: description.value,
+              categorie_id: categorie.value ? Number(categorie.value) : null,
+              emplacement_id: emplacement.value ? Number(emplacement.value) : null,
+              unite: unite.value,
+              seuil_min: nombreOuNull(seuil.value) ?? 0,
+              prix_achat: nombreOuNull(prix.value),
+              champs,
+            };
+            if (creation) donnees.quantite = nombreOuNull(qte.value) ?? 0;
+            const p = initial
+              ? await api<Produit>("PUT", `/produits/${initial.id}`, donnees)
+              : await api<Produit>("POST", "/produits", donnees);
+            toast(creation ? t("produit.cree") : t("produit.enregistre"), "succes");
+            surEnregistre(p);
+          });
+        },
+      },
+    },
+    champ(t("produit.nom"), nom),
+    h(
+      "div",
+      { class: "champ" },
+      h("label", { for: "code-produit" }, t("produit.code")),
+      h("div", { class: "ligne" }, Object.assign(code, { id: "code-produit" }), scannerCode, genererCode),
+      h("small", { class: "aide" }, t("produit.code_aide")),
+    ),
+    h("div", { class: "grille-2" }, champ(t("produit.categorie"), categorie), champ(t("produit.emplacement"), emplacement)),
+    h(
+      "div",
+      { class: "grille-3" },
+      creation ? champ(t("produit.quantite_initiale"), qte) : null,
+      champ(t("produit.unite"), unite),
+      champ(t("produit.seuil_min"), seuil, t("produit.seuil_aide")),
+      champ(t("produit.prix_achat", { devise: devise() }), prix),
+    ),
+    champ(t("produit.description"), description),
+    h(
+      "details",
+      { class: "bloc-details", open: !!initial && (initial.codes.length > 1 || initial.champs.length > 0) },
+      h("summary", null, t("produit.plus_options")),
+      champ(t("produit.codes_secondaires"), secondaires),
+      h(
+        "div",
+        { class: "champ" },
+        h("label", null, t("produit.champs_perso")),
+        zoneChamps,
+        h("button", { class: "btn btn-petit", type: "button", on: { click: () => ajouterChamp({ cle: "", valeur: "" }) } }, icone("plus"), t("produit.ajouter_champ")),
+      ),
+    ),
+    h(
+      "div",
+      { class: "actions" },
+      surAnnuler ? h("button", { class: "btn", type: "button", on: { click: surAnnuler } }, t("commun.annuler")) : null,
+      enregistrer,
+    ),
+  );
+  setTimeout(() => (nom.value ? enregistrer : nom).focus(), 50);
+  return form;
+}
+
+/** En-tête de page avec titre et actions. */
+export function entetePage(titre: string, ...actions: Enfant[]): HTMLElement {
+  return h("div", { class: "entete-page" }, h("h1", null, titre), h("div", { class: "actions-page" }, actions));
+}
+
+/** Message « liste vide ». */
+export function vide(message: string, ...actions: Enfant[]): HTMLElement {
+  return h("div", { class: "vide" }, h("p", null, message), actions);
+}
+
+/** Bouton qui mène à une route. */
+export function boutonLien(libelle: string, route: string, nomIcone?: string, classe = "btn"): HTMLButtonElement {
+  return h("button", { class: classe, type: "button", on: { click: () => allerA(route) } }, nomIcone ? icone(nomIcone) : null, libelle);
+}
+
+/** Remplace le contenu d'un conteneur par un indicateur de chargement. */
+export function chargement(conteneur: HTMLElement): void {
+  remplacer(conteneur, h("div", { class: "chargement" }, h("span", { class: "spinner" }), t("commun.chargement")));
+}

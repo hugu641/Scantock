@@ -1,0 +1,347 @@
+// Point d'entrée de l'interface Scantock (navigateur et application Tauri).
+
+import "./styles.css";
+import { api, configurerServeur, definirJeton, ErreurApi, quandDeconnecte, urlServeur } from "./api";
+import { h, icone, remplacer, toast } from "./dom";
+import {
+  bus,
+  chargerReferentiels,
+  chargerReglages,
+  definirPrefixeStockage,
+  etat,
+  fermerSession,
+  lireLocal,
+  peut,
+} from "./etat";
+import { t } from "./i18n";
+import { estTauri, natif } from "./plateforme";
+import { arreterScans, ecouterScannerClavier } from "./scanner";
+import { appliquerTheme } from "./theme";
+import { allerA } from "./navigation";
+import { arreterTempsReel, demarrerTempsReel, etatConnexion, type EtatConnexion } from "./temps-reel";
+import type { Statut, Utilisateur } from "./types";
+import { pageConnexion } from "./pages/connexion";
+import { pageDemarrage } from "./pages/demarrage";
+import { pageAccueil } from "./pages/accueil";
+import { pageScanner } from "./pages/scanner";
+import { pageStock } from "./pages/stock";
+import { pageProduit } from "./pages/produit";
+import { pageHistorique } from "./pages/historique";
+import { pageEtiquettes } from "./pages/etiquettes";
+import { pageReglages } from "./pages/reglages";
+import { pageUtilisateurs } from "./pages/utilisateurs";
+
+/** Une page reçoit son conteneur et ses paramètres ; elle renvoie éventuellement une fonction de nettoyage. */
+export type Page = (conteneur: HTMLElement, params: Parametres) => void | (() => void);
+export interface Parametres {
+  chemin: string[];
+  requete: URLSearchParams;
+}
+
+const racine = document.getElementById("app") as HTMLElement;
+
+const PAGES: Record<string, { page: Page; titre: string }> = {
+  "": { page: pageAccueil, titre: "nav.accueil" },
+  scanner: { page: pageScanner, titre: "nav.scanner" },
+  stock: { page: pageStock, titre: "nav.stock" },
+  produit: { page: pageProduit, titre: "nav.produit" },
+  historique: { page: pageHistorique, titre: "nav.historique" },
+  etiquettes: { page: pageEtiquettes, titre: "nav.etiquettes" },
+  reglages: { page: pageReglages, titre: "nav.reglages" },
+  utilisateurs: { page: pageUtilisateurs, titre: "nav.utilisateurs" },
+};
+
+let nettoyagePage: (() => void) | void;
+let contenu: HTMLElement | null = null;
+let detacherClavier: (() => void) | null = null;
+
+/** Analyse le fragment d'URL courant. */
+function routeCourante(): Parametres {
+  const brut = window.location.hash.replace(/^#\/?/, "");
+  const [chemin, req] = brut.split("?");
+  return { chemin: (chemin ?? "").split("/").filter(Boolean).map(decodeURIComponent), requete: new URLSearchParams(req ?? "") };
+}
+
+/** Affiche la page correspondant à la route courante. */
+function afficherRoute(): void {
+  if (!contenu || !etat.utilisateur) return;
+  arreterScans();
+  if (typeof nettoyagePage === "function") nettoyagePage();
+  const params = routeCourante();
+  const entree = PAGES[params.chemin[0] ?? ""] ?? PAGES[""];
+  document.title = `${t(entree.titre)} · Scantock`;
+  remplacer(contenu);
+  contenu.scrollTop = 0;
+  window.scrollTo(0, 0);
+  // Menu : met en évidence l'onglet actif.
+  document.querySelectorAll<HTMLElement>("[data-route]").forEach((a) => {
+    a.classList.toggle("actif", a.dataset.route === (params.chemin[0] ?? ""));
+  });
+  try {
+    nettoyagePage = entree.page(contenu, params);
+  } catch (e) {
+    console.error(e);
+    remplacer(contenu, h("p", { class: "erreur" }, String(e)));
+  }
+}
+
+// --------------------------------------------------------------- Mise en page
+
+function lienNav(route: string, nomIcone: string, libelle: string, classe = ""): HTMLAnchorElement {
+  return h("a", { href: `#/${route}`, "data-route": route, class: `nav-lien ${classe}` }, icone(nomIcone), h("span", null, libelle));
+}
+
+function indicateurConnexion(): HTMLElement {
+  const el = h("div", { class: "connexion-temps-reel", role: "status" });
+  const maj = (e: EtatConnexion) => {
+    el.dataset.etat = e;
+    const libelle =
+      e === "connecte"
+        ? etat.clients > 1
+          ? t("connexion.en_direct_n", { n: etat.clients })
+          : t("connexion.en_direct")
+        : e === "connexion"
+          ? t("connexion.reconnexion")
+          : t("connexion.hors_ligne");
+    remplacer(el, h("span", { class: "point" }), h("span", { class: "libelle" }, libelle));
+    el.title = libelle;
+  };
+  maj(etatConnexion());
+  bus.on("connexion", (e) => maj(e as EtatConnexion));
+  bus.on("ws:clients", () => maj(etatConnexion()));
+  return el;
+}
+
+function menuPlus(): HTMLElement {
+  const panneau = h("div", { class: "menu-plus", hidden: true });
+  const fermer = () => (panneau.hidden = true);
+  remplacer(
+    panneau,
+    lienNav("etiquettes", "etiquette", t("nav.etiquettes")),
+    peut("admin") ? lienNav("utilisateurs", "utilisateurs", t("nav.utilisateurs")) : null,
+    lienNav("reglages", "reglages", t("nav.reglages")),
+    h(
+      "button",
+      { class: "nav-lien", on: { click: () => { fermer(); void deconnecter(); } } },
+      icone("sortie"),
+      h("span", null, t("nav.deconnexion")),
+    ),
+  );
+  panneau.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("a")) fermer();
+  });
+  const bouton = h(
+    "button",
+    {
+      class: "nav-lien nav-plus",
+      "aria-label": t("nav.plus"),
+      on: {
+        click: (e) => {
+          e.stopPropagation();
+          panneau.hidden = !panneau.hidden;
+        },
+      },
+    },
+    icone("menu"),
+    h("span", null, t("nav.plus")),
+  );
+  document.addEventListener("click", (e) => {
+    if (!panneau.contains(e.target as Node)) fermer();
+  });
+  return h("div", { class: "nav-plus-conteneur" }, bouton, panneau);
+}
+
+function entete(): HTMLElement {
+  const titre = h("div", { class: "marque" });
+  const majTitre = () => {
+    const logo = etat.reglages.logo;
+    remplacer(
+      titre,
+      logo ? h("img", { src: logo, alt: "", class: "logo" }) : h("span", { class: "logo-defaut" }, icone("stock")),
+      h("span", { class: "nom" }, etat.reglages.nom_entreprise || "Scantock"),
+    );
+  };
+  majTitre();
+  bus.on("reglages", majTitre);
+  return h(
+    "header",
+    { class: "entete" },
+    h("a", { href: "#/", class: "marque-lien" }, titre),
+    indicateurConnexion(),
+    h("span", { class: "utilisateur-courant", title: etat.utilisateur?.role ?? "" }, etat.utilisateur?.nom ?? ""),
+  );
+}
+
+function navigation(): HTMLElement {
+  return h(
+    "nav",
+    { class: "navigation", "aria-label": t("nav.principale") },
+    lienNav("", "accueil", t("nav.accueil")),
+    lienNav("stock", "stock", t("nav.stock")),
+    lienNav("scanner", "scanner", t("nav.scanner"), "nav-scanner"),
+    lienNav("historique", "historique", t("nav.historique")),
+    // Liens supplémentaires visibles dans la barre latérale (grand écran).
+    h(
+      "div",
+      { class: "nav-secondaire" },
+      lienNav("etiquettes", "etiquette", t("nav.etiquettes")),
+      peut("admin") ? lienNav("utilisateurs", "utilisateurs", t("nav.utilisateurs")) : null,
+      lienNav("reglages", "reglages", t("nav.reglages")),
+      h("button", { class: "nav-lien", on: { click: () => void deconnecter() } }, icone("sortie"), h("span", null, t("nav.deconnexion"))),
+    ),
+    menuPlus(),
+  );
+}
+
+/** Construit l'application une fois connecté. */
+async function lancerApplication(): Promise<void> {
+  await Promise.all([chargerReglages(), chargerReferentiels()]);
+  contenu = h("main", { class: "contenu", id: "contenu", tabindex: "-1" });
+  remplacer(racine, h("div", { class: "application" }, entete(), navigation(), contenu));
+  await demarrerTempsReel();
+
+  // Scanner USB : un code scanné n'importe où ouvre la page Scanner.
+  detacherClavier?.();
+  detacherClavier = ecouterScannerClavier((code) => {
+    if (routeCourante().chemin[0] === "scanner") bus.emit("scan:code", code);
+    else allerA(`scanner?code=${encodeURIComponent(code)}`);
+  });
+  afficherRoute();
+}
+
+// --------------------------------------------------------------- Événements
+
+window.addEventListener("hashchange", afficherRoute);
+bus.on("ws:reglages", () => void chargerReglages().catch(() => undefined));
+bus.on("ws:referentiels", () => void chargerReferentiels().catch(() => undefined));
+bus.on("ws:recharger", () => {
+  void Promise.all([chargerReglages(), chargerReferentiels()]).catch(() => undefined);
+});
+bus.on("ws:utilisateurs", async () => {
+  // Rôle modifié ou compte supprimé : on revérifie la session.
+  try {
+    const u = await api<Utilisateur>("GET", "/moi");
+    if (etat.utilisateur && u.role !== etat.utilisateur.role) {
+      etat.utilisateur = u;
+      await lancerApplication();
+    }
+  } catch {
+    /* géré par quandDeconnecte */
+  }
+});
+
+quandDeconnecte(() => {
+  arreterTempsReel();
+  fermerSession();
+  toast(t("connexion.session_expiree"), "erreur");
+  void afficherConnexion();
+});
+
+/** Déconnexion volontaire. */
+export async function deconnecter(): Promise<void> {
+  try {
+    await api("POST", "/deconnexion");
+  } catch {
+    /* hors ligne : on se déconnecte localement */
+  }
+  arreterTempsReel();
+  detacherClavier?.();
+  fermerSession();
+  await afficherConnexion();
+}
+
+/** Écran de connexion (ou d'installation au premier lancement). */
+async function afficherConnexion(): Promise<void> {
+  const statut = await api<Statut>("GET", "/statut");
+  etat.statut = statut;
+  pageConnexion(racine, statut, async () => {
+    await lancerApplication();
+  });
+}
+
+/** Écran « serveur injoignable ». */
+function afficherInjoignable(detail: string): void {
+  remplacer(
+    racine,
+    h(
+      "div",
+      { class: "ecran-centre" },
+      h(
+        "div",
+        { class: "carte carte-etroite" },
+        h("h1", null, t("demarrage.injoignable")),
+        h("p", null, t("demarrage.injoignable_detail", { url: urlServeur() })),
+        h("p", { class: "discret" }, detail),
+        h(
+          "div",
+          { class: "actions" },
+          estTauri
+            ? h(
+                "button",
+                {
+                  class: "btn",
+                  on: {
+                    click: async () => {
+                      await natif.ecrireConfig({ mode: null, url: null, empreinte: null });
+                      window.location.reload();
+                    },
+                  },
+                },
+                t("demarrage.changer_serveur"),
+              )
+            : null,
+          h("button", { class: "btn btn-primaire", on: { click: () => window.location.reload() } }, t("commun.reessayer")),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Prépare la connexion au serveur selon la plateforme. */
+async function preparerServeur(): Promise<boolean> {
+  if (!estTauri) {
+    // Navigateur : l'API est sur la même origine. On retire l'empreinte éventuelle du QR.
+    if (window.location.hash.includes("scantock-fp=")) history.replaceState(null, "", window.location.pathname);
+    return true;
+  }
+  const config = await natif.lireConfig();
+  if (!config.mode) {
+    pageDemarrage(racine, () => void demarrer());
+    return false;
+  }
+  if (config.mode === "serveur") {
+    const info = await natif.demarrerServeur();
+    configurerServeur(`http://127.0.0.1:${info.port_http}`);
+    definirPrefixeStockage("local");
+  } else {
+    configurerServeur(config.url ?? "", config.empreinte);
+    definirPrefixeStockage(config.url ?? "client");
+  }
+  return true;
+}
+
+/** Démarrage de l'interface. */
+async function demarrer(): Promise<void> {
+  appliquerTheme();
+  try {
+    if (!(await preparerServeur())) return;
+    const jeton = lireLocal("jeton");
+    if (jeton) {
+      definirJeton(jeton);
+      try {
+        etat.utilisateur = await api<Utilisateur>("GET", "/moi");
+        etat.statut = await api<Statut>("GET", "/statut");
+        await lancerApplication();
+        return;
+      } catch (e) {
+        if (e instanceof ErreurApi && e.statut === 0) throw e;
+        fermerSession();
+      }
+    }
+    await afficherConnexion();
+  } catch (e) {
+    afficherInjoignable(e instanceof Error ? e.message : String(e));
+  }
+}
+
+void demarrer();

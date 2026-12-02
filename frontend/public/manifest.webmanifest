@@ -1,0 +1,11 @@
+{
+  "name": "Scantock",
+  "short_name": "Scantock",
+  "description": "Gestion de stock par code-barres et QR code",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "lang": "fr",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

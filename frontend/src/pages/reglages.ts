@@ -1,0 +1,397 @@
+// Réglages : entreprise, apparence, unités, catégories, emplacements, connexion des
+// appareils, import / export, sauvegarde et restauration.
+
+import { api, apiFichier, chargerImage, empreinteEpinglee, requete, telechargerBlob, urlApi, urlServeur } from "../api";
+import { fenetre, champ, confirmer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
+import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
+import { t } from "../i18n";
+import type { Parametres } from "../main";
+import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
+import { appliquerTheme, themeChoisi, type Theme } from "../theme";
+import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut } from "../types";
+
+/** Télécharge un fichier de l'API (export, sauvegarde). */
+export async function telechargerFichier(bouton: HTMLButtonElement | null, chemin: string, nom: string): Promise<void> {
+  await occupe(bouton, async () => {
+    if (estTauri && estMobileTauri) {
+      // Android : le navigateur du système gère le téléchargement.
+      await ouvrirExterne(urlApi(chemin, true));
+      return;
+    }
+    const blob = await telechargerBlob(chemin);
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: nom, hidden: true });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  });
+}
+
+/** Formate une empreinte de certificat : AB:CD:… */
+export function empreinteLisible(e: string): string {
+  return (e.match(/.{1,2}/g) ?? []).join(":").toUpperCase();
+}
+
+function section(titre: string, nomIcone: string, ...contenu: (Node | null)[]): HTMLElement {
+  return h("section", { class: "carte" }, h("h2", null, icone(nomIcone), titre), contenu);
+}
+
+/** Lit un fichier image et le réduit en data URL PNG (logo). */
+async function logoEnDataUrl(fichier: File): Promise<string> {
+  const bitmap = await createImageBitmap(fichier);
+  const cote = 256;
+  const echelle = Math.min(1, cote / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * echelle));
+  canvas.height = Math.max(1, Math.round(bitmap.height * echelle));
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
+// ------------------------------------------------------------- Entreprise
+
+function sectionEntreprise(): HTMLElement {
+  const admin = peut("admin");
+  const nom = h("input", { type: "text", maxlength: "100", disabled: !admin, props: { value: etat.reglages.nom_entreprise ?? "" } });
+  const devise = liste(
+    ["EUR", "CHF", "CAD", "USD", "GBP", "XOF", "XAF", "MAD", "TND"].map((d) => ({ valeur: d, libelle: d })),
+    etat.reglages.devise || "EUR",
+    { disabled: !admin },
+  );
+  let logo = etat.reglages.logo ?? "";
+  const apercuLogo = h("div", { class: "apercu-logo" });
+  const majLogo = () => remplacer(apercuLogo, logo ? h("img", { src: logo, alt: t("reglages.logo") }) : h("span", { class: "discret" }, t("reglages.aucun_logo")));
+  majLogo();
+  const fichierLogo = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", hidden: true });
+  fichierLogo.addEventListener("change", async () => {
+    const f = fichierLogo.files?.[0];
+    if (!f) return;
+    try {
+      logo = await logoEnDataUrl(f);
+      majLogo();
+    } catch (e) {
+      toastErreur(e);
+    }
+  });
+  const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
+  enregistrer.addEventListener("click", () =>
+    void occupe(enregistrer, async () => {
+      etat.reglages = await api("PUT", "/reglages", { nom_entreprise: nom.value, devise: devise.value, logo });
+      bus.emit("reglages");
+      toast(t("reglages.enregistres"), "succes");
+    }),
+  );
+  return section(
+    t("reglages.entreprise"),
+    "accueil",
+    h("div", { class: "grille-2" }, champ(t("reglages.nom_entreprise"), nom), champ(t("reglages.devise"), devise)),
+    h(
+      "div",
+      { class: "champ" },
+      h("label", null, t("reglages.logo")),
+      h(
+        "div",
+        { class: "ligne" },
+        apercuLogo,
+        admin ? h("button", { class: "btn btn-petit", on: { click: () => fichierLogo.click() } }, t("reglages.choisir_logo")) : null,
+        admin && logo ? h("button", { class: "btn btn-petit", on: { click: () => { logo = ""; majLogo(); } } }, t("commun.retirer")) : null,
+        fichierLogo,
+      ),
+    ),
+    admin ? h("div", { class: "actions" }, enregistrer) : h("p", { class: "discret petit" }, t("reglages.reserve_admin")),
+  );
+}
+
+// -------------------------------------------------------------- Apparence
+
+function sectionApparence(): HTMLElement {
+  const choix = liste(
+    [
+      { valeur: "auto", libelle: t("reglages.theme_auto") },
+      { valeur: "clair", libelle: t("reglages.theme_clair") },
+      { valeur: "sombre", libelle: t("reglages.theme_sombre") },
+    ],
+    themeChoisi(),
+  );
+  choix.addEventListener("change", () => appliquerTheme(choix.value as Theme));
+  return section(t("reglages.apparence"), "reglages", champ(t("reglages.theme"), choix, t("reglages.theme_aide")));
+}
+
+// ----------------------------------------------------------------- Unités
+
+function sectionUnites(): HTMLElement {
+  let unites: string[] = [];
+  try {
+    unites = JSON.parse(etat.reglages.unites ?? "[]");
+  } catch {
+    unites = [];
+  }
+  const zone = h("textarea", { rows: "4", disabled: !peut("admin"), props: { value: unites.join("\n") } });
+  const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
+  enregistrer.addEventListener("click", () =>
+    void occupe(enregistrer, async () => {
+      const liste = [...new Set(zone.value.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean))];
+      etat.reglages = await api("PUT", "/reglages", { unites: JSON.stringify(liste) });
+      bus.emit("reglages");
+      toast(t("reglages.enregistres"), "succes");
+    }),
+  );
+  return section(t("reglages.unites"), "stock", champ(t("reglages.unites_liste"), zone, t("reglages.unites_aide")), peut("admin") ? h("div", { class: "actions" }, enregistrer) : null);
+}
+
+// ------------------------------------------- Catégories et emplacements
+
+function sectionReferentiel<T extends Categorie | Emplacement>(type: "categories" | "emplacements"): HTMLElement {
+  const estCategorie = type === "categories";
+  const zone = h("div", { class: "liste-referentiel" });
+
+  const formulaire = (element: T | null) => {
+    const nom = h("input", { type: "text", maxlength: "100", required: true, props: { value: element?.nom ?? "" } });
+    const couleur = h("input", { type: "color", props: { value: (element as Categorie | null)?.couleur ?? "#0f766e" } });
+    const description = h("input", { type: "text", maxlength: "500", props: { value: (element as Emplacement | null)?.description ?? "" } });
+    const ok = h("button", { class: "btn btn-primaire", type: "submit" }, t("commun.enregistrer"));
+    const f = fenetre(
+      element ? t(`reglages.modifier_${type}`) : t(`reglages.nouveau_${type}`),
+      h(
+        "form",
+        {
+          on: {
+            submit: (e) => {
+              e.preventDefault();
+              void occupe(ok, async () => {
+                const corps = estCategorie ? { nom: nom.value, couleur: couleur.value } : { nom: nom.value, description: description.value };
+                if (element) await api("PUT", `/${type}/${element.id}`, corps);
+                else await api("POST", `/${type}`, corps);
+                await chargerReferentiels();
+                f.fermer();
+              });
+            },
+          },
+        },
+        champ(t("reglages.nom"), nom),
+        estCategorie ? champ(t("reglages.couleur"), couleur) : champ(t("reglages.description"), description),
+        h("div", { class: "actions" }, ok),
+      ),
+    );
+  };
+
+  const afficher = () => {
+    const elements = (estCategorie ? etat.categories : etat.emplacements) as T[];
+    remplacer(
+      zone,
+      elements.length
+        ? elements.map((el) =>
+            h(
+              "div",
+              { class: "ligne-referentiel" },
+              estCategorie ? h("span", { class: "pastille", style: `--c:${/^#[0-9a-f]{6}$/i.test((el as Categorie).couleur) ? (el as Categorie).couleur : "#64748b"}` }, el.nom) : h("span", null, h("strong", null, el.nom), (el as Emplacement).description ? h("span", { class: "discret petit" }, ` — ${(el as Emplacement).description}`) : null),
+              h(
+                "span",
+                { class: "actions-ligne" },
+                h("a", { class: "btn-icone", href: `#/stock?${estCategorie ? "categorie_id" : "emplacement_id"}=${el.id}`, "aria-label": t("reglages.voir_produits"), title: t("reglages.voir_produits") }, icone("recherche")),
+                peut("utilisateur") ? h("button", { class: "btn-icone", "aria-label": t("commun.modifier"), on: { click: () => formulaire(el) } }, icone("modifier")) : null,
+                peut("admin")
+                  ? h(
+                      "button",
+                      {
+                        class: "btn-icone",
+                        "aria-label": t("commun.supprimer"),
+                        on: {
+                          click: async () => {
+                            if (!(await confirmer(t(`reglages.supprimer_${type}`, { nom: el.nom }), t("commun.supprimer"), true))) return;
+                            try {
+                              await api("DELETE", `/${type}/${el.id}`);
+                              await chargerReferentiels();
+                            } catch (e) {
+                              toastErreur(e);
+                            }
+                          },
+                        },
+                      },
+                      icone("supprimer"),
+                    )
+                  : null,
+              ),
+            ),
+          )
+        : h("p", { class: "discret" }, t(`reglages.aucun_${type}`)),
+    );
+  };
+  afficher();
+  const desabonner = bus.on("referentiels", () => (zone.isConnected ? afficher() : desabonner()));
+  return section(
+    t(`reglages.${type}`),
+    estCategorie ? "etiquette" : "stock",
+    zone,
+    peut("utilisateur") ? h("button", { class: "btn btn-petit", on: { click: () => formulaire(null) } }, icone("plus"), t(`reglages.ajouter_${type}`)) : null,
+  );
+}
+
+// ------------------------------------------------- Connexion des appareils
+
+function sectionConnexion(): HTMLElement {
+  const zone = h("div", { class: "connexion-appareils" }, t("commun.chargement"));
+  api<InfoConnexion>("GET", "/connexion-info")
+    .then((info) => {
+      const [principale, ...autres] = info.adresses;
+      remplacer(
+        zone,
+        h("p", null, t("reglages.connexion_intro")),
+        principale
+          ? h(
+              "div",
+              { class: "qr-connexion" },
+              chargerImage(h("img", { alt: t("reglages.qr_connexion"), class: "qr" }), `/qr.svg${requete({ texte: principale.qr, taille: 260 })}`),
+              h("div", null, h("strong", { class: "url-connexion" }, principale.url), h("p", { class: "discret petit" }, t("reglages.connexion_qr_aide"))),
+            )
+          : null,
+        autres.length
+          ? h("details", null, h("summary", null, t("reglages.autres_adresses")), h("ul", null, autres.map((a) => h("li", null, h("code", null, a.url)))))
+          : null,
+        info.empreinte
+          ? h("p", { class: "petit" }, t("reglages.empreinte"), h("br"), h("code", { class: "empreinte" }, empreinteLisible(info.empreinte)))
+          : null,
+        h("p", { class: "discret petit" }, t("reglages.connexion_https_aide")),
+      );
+    })
+    .catch((e) => remplacer(zone, String(e?.message ?? e)));
+  return section(t("reglages.connexion"), "wifi", zone);
+}
+
+// -------------------------------------------------------- Import / export
+
+function sectionEchanges(): HTMLElement {
+  const exportProduits = h("button", { class: "btn" }, icone("telecharger"), t("reglages.export_produits"));
+  exportProduits.addEventListener("click", () => void telechargerFichier(exportProduits, "/export.csv", "scantock-produits.csv"));
+  const exportMouvements = h("button", { class: "btn" }, icone("telecharger"), t("reglages.export_mouvements"));
+  exportMouvements.addEventListener("click", () => void telechargerFichier(exportMouvements, "/export-mouvements.csv?limite=100000", "scantock-mouvements.csv"));
+
+  const fichier = h("input", { type: "file", accept: ".csv,text/csv,text/plain", hidden: true });
+  const importer = h("button", { class: "btn", on: { click: () => fichier.click() } }, icone("envoyer"), t("reglages.import_csv"));
+  fichier.addEventListener("change", () => {
+    const f = fichier.files?.[0];
+    fichier.value = "";
+    if (!f) return;
+    void occupe(importer, async () => {
+      const r = await apiFichier<RapportImport>("POST", "/import.csv", f, "text/csv");
+      fenetre(
+        t("reglages.import_resultat"),
+        h(
+          "div",
+          null,
+          h("p", null, t("reglages.import_resume", { crees: r.crees, modifies: r.modifies, ignores: r.ignores })),
+          r.erreurs.length
+            ? h("div", null, h("p", { class: "erreur" }, t("reglages.import_erreurs", { n: r.erreurs.length })), h("ul", { class: "liste-erreurs" }, r.erreurs.slice(0, 200).map((e) => h("li", null, e))))
+            : null,
+        ),
+      );
+    });
+  });
+  return section(
+    t("reglages.echanges"),
+    "telecharger",
+    h("p", { class: "discret petit" }, t("reglages.echanges_aide")),
+    h("div", { class: "ligne wrap" }, exportProduits, exportMouvements, peut("utilisateur") ? importer : null, fichier),
+    h("details", null, h("summary", null, t("reglages.format_csv")), h("p", { class: "petit" }, t("reglages.format_csv_detail")), h("pre", { class: "exemple" }, "code;nom;categorie;emplacement;unite;quantite;seuil_min;prix_achat\n3017620422003;Pâte à tartiner;Épicerie;Réserve;pièce;12;3;2,49")),
+  );
+}
+
+// ----------------------------------------------------------- Sauvegarde
+
+function sectionSauvegarde(): HTMLElement {
+  const sauver = h("button", { class: "btn btn-primaire" }, icone("telecharger"), t("reglages.sauvegarder"));
+  sauver.addEventListener("click", () => void telechargerFichier(sauver, "/backup", "scantock-sauvegarde.db"));
+  const fichier = h("input", { type: "file", accept: ".db,.sqlite,.sqlite3,application/octet-stream", hidden: true });
+  const restaurer = h("button", { class: "btn btn-danger", on: { click: () => fichier.click() } }, icone("envoyer"), t("reglages.restaurer"));
+  fichier.addEventListener("change", async () => {
+    const f = fichier.files?.[0];
+    fichier.value = "";
+    if (!f) return;
+    if (!(await confirmer(t("reglages.restaurer_confirmer", { nom: f.name }), t("reglages.restaurer"), true))) return;
+    await occupe(restaurer, async () => {
+      await apiFichier("POST", "/restore", f, "application/octet-stream");
+      toast(t("reglages.restauration_ok"), "succes", 6000);
+      fermerSession();
+      setTimeout(() => window.location.reload(), 1500);
+    });
+  });
+  return section(
+    t("reglages.sauvegarde"),
+    "serveur",
+    h("p", { class: "discret petit" }, t("reglages.sauvegarde_aide")),
+    h("div", { class: "ligne wrap" }, sauver, restaurer, fichier),
+  );
+}
+
+// ---------------------------------------------------------- Application
+
+function sectionApplication(): HTMLElement {
+  const zone = h("div");
+  void natif.lireConfig().then((c) => {
+    remplacer(
+      zone,
+      h("p", null, c.mode === "serveur" ? t("reglages.app_mode_serveur") : t("reglages.app_mode_client", { url: c.url ?? "" })),
+      c.mode === "client" && empreinteEpinglee() ? h("p", { class: "petit" }, t("reglages.empreinte_epinglee"), h("br"), h("code", { class: "empreinte" }, empreinteLisible(empreinteEpinglee()!))) : null,
+      h(
+        "button",
+        {
+          class: "btn",
+          on: {
+            click: async () => {
+              if (!(await confirmer(t("reglages.changer_mode_confirmer")))) return;
+              try {
+                if (c.mode === "serveur") await natif.arreterServeur();
+              } catch {
+                /* déjà arrêté */
+              }
+              await natif.ecrireConfig({ mode: null, url: null, empreinte: null });
+              fermerSession();
+              window.location.reload();
+            },
+          },
+        },
+        t("reglages.changer_mode"),
+      ),
+    );
+  });
+  return section(t("reglages.application"), "serveur", zone);
+}
+
+// ------------------------------------------------------------- À propos
+
+function sectionAPropos(): HTMLElement {
+  const zone = h("p", { class: "discret petit" });
+  void api<Statut>("GET", "/statut").then((s) => remplacer(zone, t("reglages.version", { version: s.version, serveur: urlServeur() })));
+  return section(
+    t("reglages.a_propos"),
+    "stock",
+    h("p", null, t("reglages.a_propos_texte")),
+    zone,
+    h("a", { href: "https://github.com/hugu641/Scantock", target: "_blank", rel: "noopener noreferrer", class: "lien" }, "github.com/hugu641/Scantock"),
+  );
+}
+
+export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
+  conteneur.appendChild(
+    h(
+      "div",
+      { class: "page" },
+      h("div", { class: "entete-page" }, h("h1", null, t("nav.reglages"))),
+      h(
+        "div",
+        { class: "grille-reglages" },
+        sectionEntreprise(),
+        sectionApparence(),
+        sectionConnexion(),
+        sectionReferentiel<Categorie>("categories"),
+        sectionReferentiel<Emplacement>("emplacements"),
+        sectionUnites(),
+        sectionEchanges(),
+        peut("admin") ? sectionSauvegarde() : null,
+        estTauri ? sectionApplication() : null,
+        sectionAPropos(),
+      ),
+    ),
+  );
+}
