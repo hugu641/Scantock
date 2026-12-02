@@ -138,4 +138,6 @@ export type Evenement =
   | { type: "reglages" }
   | { type: "utilisateurs" }
   | { type: "recharger" }
-  | { type: "clients"; data: { nombre: number } };
+  | { type: "clients"; data: { nombre: number } }
+  | { type: "telephone_connecte"; data: { session: string } }
+  | { type: "scan_distant"; data: { session: string; code: string } };

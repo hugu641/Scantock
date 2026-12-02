@@ -471,3 +471,59 @@ async fn interface_web_et_route_inconnue() {
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(v["erreur"], "Route d'API inconnue");
 }
+
+#[tokio::test]
+async fn scan_distant_telephone_vers_pc() {
+    let app = app().await;
+    let j = installer(&app).await;
+    // Sans session, impossible de créer un appairage.
+    let (s, _) = appel(&app, "POST", "/api/v1/scan-distant", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+
+    let (s, v) = appel(&app, "POST", "/api/v1/scan-distant", Some(&j), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let jeton = v["jeton"].as_str().expect("jeton").to_string();
+    assert!(v["session"].is_string());
+
+    // Le téléphone (non connecté) ouvre le lien puis envoie des codes.
+    let url = format!("/api/v1/scan-distant/{jeton}");
+    let (s, v) = appel(&app, "GET", &url, None, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["utilisateur"], "Admin");
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/code"),
+        None,
+        Some(json!({"code": " 3017620422003 "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/code"),
+        None,
+        Some(json!({"code": ""})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Jeton inventé : refusé.
+    let (s, v) = appel(&app, "GET", "/api/v1/scan-distant/inconnu", None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(v["code"], "appairage_expire");
+
+    // Fin de l'appairage par le PC.
+    let (s, _) = appel(&app, "DELETE", &url, Some(&j), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/code"),
+        None,
+        Some(json!({"code": "X"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

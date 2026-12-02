@@ -6,6 +6,7 @@ import { h, icone, remplacer, toastErreur } from "../dom";
 import { bus, devise, etat, peut } from "../etat";
 import { montant, nombre, t } from "../i18n";
 import { allerA } from "../navigation";
+import { estOrdinateur } from "../appairage";
 import type { Parametres } from "../main";
 import type { TableauDeBord } from "../types";
 
@@ -28,7 +29,7 @@ export function pageAccueil(conteneur: HTMLElement, _p: Parametres): () => void 
       peut("utilisateur")
         ? h(
             "button",
-            { class: "btn btn-primaire btn-geant", on: { click: () => allerA("scanner?camera=1") } },
+            { class: "btn btn-primaire btn-geant", on: { click: () => allerA(estOrdinateur() ? "scanner?telephone=1" : "scanner?camera=1") } },
             icone("scanner"),
             t("accueil.scanner"),
           )

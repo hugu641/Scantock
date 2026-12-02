@@ -27,7 +27,8 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 
 - 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration.
 - 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
-- ⚡ **Mode rafale** : scannez les articles à la suite pour un inventaire rapide, ou des entrées / sorties à la chaîne.
+- 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
+- ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
 - 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`.

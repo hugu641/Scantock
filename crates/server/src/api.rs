@@ -56,6 +56,13 @@ pub fn routes() -> Router<Etat> {
         .route("/qr/{fichier}", get(qr))
         .route("/qr.svg", get(qr_texte))
         .route("/code128/{fichier}", get(code128))
+        // Scan à distance : le téléphone sert de douchette pour un PC
+        .route("/scan-distant", post(creer_scan_distant))
+        .route(
+            "/scan-distant/{jeton}",
+            get(info_scan_distant).delete(arreter_scan_distant),
+        )
+        .route("/scan-distant/{jeton}/code", post(envoyer_scan_distant))
         // Session
         .route("/deconnexion", post(deconnexion))
         .route("/moi", get(moi))
@@ -760,4 +767,79 @@ async fn restauration(
     Ok(Json(
         json!({ "message": "Restauration terminée, reconnectez-vous" }),
     ))
+}
+
+// ------------------------------------------------------- Scan à distance
+
+/// Le PC demande un lien d'appairage à afficher en QR code pour le téléphone.
+async fn creer_scan_distant(State(etat): State<Etat>, Auth(u): Auth) -> ApiResultat<Json<Value>> {
+    let (jeton, session) = etat.creer_appairage(&u.nom)?;
+    let urls: Vec<String> = etat
+        .connexion
+        .adresses
+        .iter()
+        .map(|a| format!("{}/#/telecommande/{jeton}", a.url))
+        .collect();
+    Ok(Json(
+        json!({ "jeton": jeton, "session": session, "urls": urls }),
+    ))
+}
+
+/// Erreur commune : lien expiré ou inconnu.
+fn appairage_expire() -> ApiErreur {
+    ApiErreur::new(
+        StatusCode::NOT_FOUND,
+        "appairage_expire",
+        "Ce lien a expiré. Rescannez le QR code affiché sur le PC.",
+    )
+}
+
+/// Le téléphone ouvre le lien (public : le jeton secret fait office d'autorisation,
+/// limitée à l'envoi de codes vers ce PC).
+async fn info_scan_distant(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+) -> ApiResultat<Json<Value>> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let reglages = etat.base.reglages().await?;
+    etat.diffuser(Evenement::TelephoneConnecte {
+        session: a.session.clone(),
+    });
+    Ok(Json(json!({
+        "utilisateur": a.utilisateur,
+        "nom_entreprise": reglages.get("nom_entreprise"),
+    })))
+}
+
+#[derive(Deserialize)]
+struct CodeDistant {
+    code: String,
+}
+
+/// Le téléphone envoie un code scanné au PC.
+async fn envoyer_scan_distant(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+    JsonFr(c): JsonFr<CodeDistant>,
+) -> ApiResultat<StatusCode> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let code = scantock_core::base::nettoyer_code(&c.code);
+    if code.is_empty() || code.chars().count() > 200 {
+        return Err(ApiErreur::invalide("Code invalide"));
+    }
+    etat.diffuser(Evenement::ScanDistant {
+        session: a.session,
+        code,
+    });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Le PC met fin à l'appairage.
+async fn arreter_scan_distant(
+    State(etat): State<Etat>,
+    _auth: Auth,
+    PathFr(jeton): PathFr<String>,
+) -> StatusCode {
+    etat.supprimer_appairage(&jeton);
+    StatusCode::NO_CONTENT
 }

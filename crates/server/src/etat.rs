@@ -32,6 +32,20 @@ pub enum Evenement {
     Recharger,
     /// Nombre d'appareils connectés en temps réel.
     Clients { nombre: usize },
+    /// Un téléphone vient d'ouvrir le lien de scan à distance d'un PC.
+    TelephoneConnecte { session: String },
+    /// Un code a été scanné par un téléphone appairé à un PC.
+    ScanDistant { session: String, code: String },
+}
+
+/// Appairage « téléphone douchette » : le téléphone envoie ses scans à un PC.
+#[derive(Debug, Clone)]
+pub struct Appairage {
+    /// Identifiant public de la session (diffusé dans les événements).
+    pub session: String,
+    /// Utilisateur du PC qui a créé l'appairage.
+    pub utilisateur: String,
+    pub expire: Instant,
 }
 
 /// Une adresse de connexion au serveur.
@@ -71,6 +85,8 @@ pub struct Interne {
     pub connexion: InfoConnexion,
     clients: AtomicUsize,
     tentatives: Mutex<HashMap<i64, Tentatives>>,
+    /// Appairages de scan à distance, indexés par leur jeton secret.
+    appairages: Mutex<HashMap<String, Appairage>>,
 }
 
 /// État partagé (peu coûteux à cloner).
@@ -83,6 +99,11 @@ impl Deref for Etat {
         &self.0
     }
 }
+
+/// Durée de validité d'un appairage de scan à distance.
+const DUREE_APPAIRAGE: Duration = Duration::from_secs(12 * 3600);
+/// Nombre maximal d'appairages simultanés.
+const APPAIRAGES_MAX: usize = 100;
 
 /// Nombre d'échecs de PIN avant blocage temporaire.
 const ECHECS_MAX: u32 = 5;
@@ -100,6 +121,7 @@ impl Etat {
             connexion,
             clients: AtomicUsize::new(0),
             tentatives: Mutex::new(HashMap::new()),
+            appairages: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -163,6 +185,47 @@ impl Etat {
                     entree.bloque_jusqua = Some(Instant::now() + DUREE_BLOCAGE);
                 }
             }
+        }
+    }
+}
+
+impl Etat {
+    /// Crée un appairage de scan à distance. Renvoie (jeton secret, session publique).
+    pub fn creer_appairage(&self, utilisateur: &str) -> Result<(String, String), Erreur> {
+        let mut a = self
+            .appairages
+            .lock()
+            .map_err(|_| Erreur::Interne("verrou empoisonné".into()))?;
+        let maintenant = Instant::now();
+        a.retain(|_, x| x.expire > maintenant);
+        if a.len() >= APPAIRAGES_MAX {
+            return Err(Erreur::invalide(
+                "Trop d'appairages en cours, réessayez plus tard",
+            ));
+        }
+        let jeton = hex::encode(rand::random::<[u8; 24]>());
+        let session = hex::encode(rand::random::<[u8; 8]>());
+        a.insert(
+            jeton.clone(),
+            Appairage {
+                session: session.clone(),
+                utilisateur: utilisateur.to_string(),
+                expire: maintenant + DUREE_APPAIRAGE,
+            },
+        );
+        Ok((jeton, session))
+    }
+
+    /// Appairage valide correspondant à un jeton.
+    pub fn appairage(&self, jeton: &str) -> Option<Appairage> {
+        let a = self.appairages.lock().ok()?;
+        a.get(jeton).filter(|x| x.expire > Instant::now()).cloned()
+    }
+
+    /// Met fin à un appairage.
+    pub fn supprimer_appairage(&self, jeton: &str) {
+        if let Ok(mut a) = self.appairages.lock() {
+            a.remove(jeton);
         }
     }
 }

@@ -1,5 +1,5 @@
 // Page Scanner : lecture d'un code (caméra, scanner USB ou saisie), fiche produit
-// et mouvements rapides. Mode rafale pour enchaîner les articles (inventaire rapide).
+// et mouvements rapides : une action (ajouter, retirer, compter) peut s'appliquer à chaque scan.
 
 import { api, ErreurApi } from "../api";
 import { ficheProduit, formulaireProduit, panneauMouvement, quantite } from "../composants";
@@ -8,6 +8,7 @@ import { bus, ecrireLocal, lireLocal, peut } from "../etat";
 import { nombre, t } from "../i18n";
 import type { Parametres } from "../main";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
+import { appairageActif, arreterAppairage, estOrdinateur, ouvrirAppairage } from "../appairage";
 import type { Produit } from "../types";
 
 type ActionRafale = "entree" | "sortie" | "comptage";
@@ -21,8 +22,13 @@ interface LigneRafale {
 }
 
 export function pageScanner(conteneur: HTMLElement, params: Parametres): () => void {
-  let rafale = lireLocal("scanner:rafale") === "1";
-  let action: ActionRafale = (lireLocal("scanner:action") as ActionRafale) || "comptage";
+  // Mode choisi : « fiche » (afficher le produit) ou une action appliquée à chaque scan.
+  type Mode = "fiche" | ActionRafale;
+  const modesValides: Mode[] = ["fiche", "entree", "sortie", "comptage"];
+  const modeLu = lireLocal("scanner:mode") as Mode | null;
+  let mode: Mode = modeLu && modesValides.includes(modeLu) ? modeLu : "fiche";
+  let rafale = mode !== "fiche";
+  let action: ActionRafale = mode === "fiche" ? "comptage" : mode;
   let produitAffiche: Produit | null = null;
   const lignes = new Map<string, LigneRafale>();
 
@@ -189,6 +195,21 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
     }),
   );
   const listeRafale = h("div", { class: "liste-rafale" });
+  const qteParScan = h("input", {
+    type: "number",
+    inputmode: "decimal",
+    min: "0",
+    step: "any",
+    class: "qte-saisie petite",
+    "aria-label": t("scan.qte_par_scan"),
+    props: { value: lireLocal("scanner:qte") ?? "1" },
+  });
+  qteParScan.addEventListener("change", () => ecrireLocal("scanner:qte", qteParScan.value));
+  const lireQteParScan = () => {
+    const v = parseFloat(qteParScan.value.replace(",", "."));
+    return Number.isFinite(v) && v > 0 ? v : 1;
+  };
+  const zoneQte = h("label", { class: "ligne qte-par-scan" }, h("span", null, t("scan.qte_par_scan")), qteParScan);
 
   /** Traite un code en mode rafale ; renvoie un message court pour la caméra. */
   const traiterRafale = async (code: string): Promise<string> => {
@@ -215,12 +236,13 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
       return `${p.nom} : ${nombre(l.compte)}`;
     }
     if (!peut("utilisateur")) throw new Error(t("mouvement.lecture_seule"));
-    const r = await api<{ produit: Produit }>("POST", `/produits/${p.id}/mouvements`, { type: action, quantite: 1 });
-    l.compte += 1;
+    const q = lireQteParScan();
+    const r = await api<{ produit: Produit }>("POST", `/produits/${p.id}/mouvements`, { type: action, quantite: q });
+    l.compte += q;
     l.produit = r.produit;
     majLigne(l);
     majResume();
-    return `${p.nom} ${action === "entree" ? "+1" : "−1"} → ${quantite(r.produit.quantite, r.produit.unite)}`;
+    return `${p.nom} ${action === "entree" ? "+" : "−"}${nombre(q)} → ${quantite(r.produit.quantite, r.produit.unite)}`;
   };
 
   // ------------------------------------------------------------ Entrées
@@ -257,62 +279,43 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
 
   const selecteurMode = h(
     "div",
-    { class: "segments", role: "tablist" },
-    [
-      { v: false, l: t("scan.mode_normal") },
-      { v: true, l: t("scan.mode_rafale") },
-    ].map((o) =>
+    { class: "segments modes-scan", role: "tablist", "aria-label": t("scan.a_chaque_scan") },
+    (
+      [
+        { v: "fiche", l: t("scan.mode_fiche"), i: "recherche" },
+        { v: "entree", l: t("scan.mode_ajouter"), i: "plus" },
+        { v: "sortie", l: t("scan.mode_retirer"), i: "moins" },
+        { v: "comptage", l: t("scan.mode_compter"), i: "inventaire" },
+      ] as { v: Mode; l: string; i: string }[]
+    ).map((o) =>
       h(
         "button",
         {
-          class: `segment${rafale === o.v ? " actif" : ""}`,
+          class: `segment mode-${o.v}${mode === o.v ? " actif" : ""}`,
           role: "tab",
-          "aria-selected": String(rafale === o.v),
+          "data-v": o.v,
+          "aria-selected": String(mode === o.v),
           on: {
             click: () => {
-              rafale = o.v;
-              ecrireLocal("scanner:rafale", rafale ? "1" : "0");
-              selecteurMode.querySelectorAll(".segment").forEach((b, i) => b.classList.toggle("actif", (i === 1) === rafale));
+              if (o.v === mode) return;
+              // Changer d'action vide la liste en cours (sauf comptage non validé : on prévient).
+              lignes.clear();
+              remplacer(listeRafale);
+              mode = o.v;
+              rafale = mode !== "fiche";
+              if (mode !== "fiche") action = mode;
+              ecrireLocal("scanner:mode", mode);
+              selecteurMode.querySelectorAll<HTMLElement>(".segment").forEach((b) => {
+                b.classList.toggle("actif", b.dataset.v === mode);
+                b.setAttribute("aria-selected", String(b.dataset.v === mode));
+              });
               majAffichageMode();
               refocaliser();
             },
           },
         },
-        o.l,
-      ),
-    ),
-  );
-
-  const selecteurAction = h(
-    "div",
-    { class: "segments petits" },
-    (
-      [
-        { v: "comptage", l: t("scan.action_comptage") },
-        { v: "entree", l: t("scan.action_entree") },
-        { v: "sortie", l: t("scan.action_sortie") },
-      ] as { v: ActionRafale; l: string }[]
-    ).map((o) =>
-      h(
-        "button",
-        {
-          class: `segment${action === o.v ? " actif" : ""}`,
-          "data-v": o.v,
-          on: {
-            click: async () => {
-              if (lignes.size && action !== o.v) {
-                lignes.clear();
-                remplacer(listeRafale);
-              }
-              action = o.v;
-              ecrireLocal("scanner:action", action);
-              selecteurAction.querySelectorAll<HTMLElement>(".segment").forEach((b) => b.classList.toggle("actif", b.dataset.v === action));
-              majResume();
-              refocaliser();
-            },
-          },
-        },
-        o.l,
+        icone(o.i),
+        h("span", null, o.l),
       ),
     ),
   );
@@ -325,8 +328,8 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
         h(
           "div",
           { class: "carte" },
-          h("p", { class: "discret petit" }, t("scan.aide_rafale")),
-          selecteurAction,
+          h("p", { class: "discret petit" }, t(`scan.aide_${action}`)),
+          action === "comptage" ? null : zoneQte,
           resume,
           listeRafale,
           boutonValider,
@@ -339,20 +342,47 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
     }
   };
 
+  // Sur PC : le téléphone sert de douchette (QR à scanner). Sur mobile : la caméra.
+  const surPC = estOrdinateur();
+  const boutonTelephone = h(
+    "button",
+    { class: `btn ${surPC ? "btn-primaire btn-geant" : ""}`, on: { click: () => void ouvrirAppairage().catch(toastErreur) } },
+    icone("qr"),
+    t("scan.avec_telephone"),
+  );
   const boutonCamera = h(
     "button",
-    { class: "btn btn-primaire btn-geant", on: { click: lancerCamera }, disabled: !cameraDisponible() },
+    { class: `btn ${surPC ? "" : "btn-primaire btn-geant"}`, on: { click: lancerCamera }, disabled: !cameraDisponible() },
     icone("camera"),
-    t("scan.ouvrir_camera"),
+    surPC ? t("scan.webcam") : t("scan.ouvrir_camera"),
   );
+  const bandeauTelephone = h("div", { class: "bandeau-telephone" });
+  const majBandeau = () => {
+    const a = appairageActif();
+    bandeauTelephone.hidden = !a;
+    if (!a) return;
+    remplacer(
+      bandeauTelephone,
+      h("span", { class: `point${a.telephoneConnecte ? " ok" : ""}` }),
+      h("span", { class: "bandeau-texte" }, a.telephoneConnecte ? t("appairage.bandeau_connecte") : t("appairage.attente")),
+      h("button", { class: "btn btn-petit", on: { click: () => void ouvrirAppairage().catch(toastErreur) } }, t("appairage.voir_qr")),
+      h("button", { class: "btn btn-petit", on: { click: () => void arreterAppairage() } }, t("appairage.arreter")),
+    );
+  };
+  majBandeau();
+  const boutons = surPC
+    ? [boutonTelephone, h("div", { class: "ligne wrap boutons-secondaires" }, boutonCamera)]
+    : [boutonCamera, h("div", { class: "ligne wrap boutons-secondaires" }, boutonTelephone)];
 
   conteneur.appendChild(
     h(
       "div",
       { class: "page page-scanner" },
-      h("div", { class: "entete-page" }, h("h1", null, t("nav.scanner")), selecteurMode),
-      boutonCamera,
-      cameraDisponible() ? null : h("p", { class: "avertissement" }, t("scan.https_requis")),
+      h("div", { class: "entete-page" }, h("h1", null, t("nav.scanner"))),
+      bandeauTelephone,
+      boutons,
+      cameraDisponible() || surPC ? null : h("p", { class: "avertissement" }, t("scan.https_requis")),
+      h("div", { class: "choix-action" }, h("span", { class: "libelle-action" }, t("scan.a_chaque_scan")), selecteurMode),
       h(
         "div",
         { class: "ligne saisie-ligne" },
@@ -370,12 +400,14 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
   // Code transmis par la navigation (scanner USB utilisé depuis une autre page).
   const codeInitial = params.requete.get("code");
   if (codeInitial) void traiter(codeInitial).catch(toastErreur);
+  else if (params.requete.get("telephone") === "1") void ouvrirAppairage().catch(toastErreur);
   else if (params.requete.get("camera") === "1" && cameraDisponible()) lancerCamera();
-  if (codeInitial || params.requete.has("camera")) history.replaceState(null, "", "#/scanner");
+  if (codeInitial || params.requete.has("camera") || params.requete.has("telephone")) history.replaceState(null, "", "#/scanner");
 
   // Mises à jour en direct du produit affiché (autre appareil).
   const desabonnements = [
     bus.on("scan:code", (c) => void traiter(String(c)).catch(toastErreur)),
+    bus.on("appairage", majBandeau),
     bus.on("ws:produit", (p) => {
       const maj = p as Produit;
       if (!rafale && produitAffiche?.id === maj.id) {

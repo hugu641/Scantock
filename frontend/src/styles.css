@@ -2079,3 +2079,144 @@ pre.exemple {
     transition: none !important;
   }
 }
+
+/* ------------------------------------------------- Actions au scan, téléphone */
+
+.choix-action {
+  margin: 0.5rem 0 1rem;
+}
+
+.libelle-action {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.modes-scan {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  border-radius: var(--rayon);
+}
+
+.modes-scan .segment {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-height: 64px;
+  border-radius: var(--rayon-petit);
+  font-size: 0.85rem;
+  padding: 0.25rem;
+}
+
+.modes-scan .segment.actif.mode-entree {
+  background: var(--entree-clair);
+  color: var(--entree);
+}
+
+.modes-scan .segment.actif.mode-sortie {
+  background: var(--sortie-clair);
+  color: var(--sortie);
+}
+
+.modes-scan .segment.actif.mode-comptage {
+  background: var(--inventaire-clair);
+  color: var(--inventaire);
+}
+
+.qte-par-scan {
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+.qte-par-scan input {
+  flex: none;
+}
+
+.boutons-secondaires {
+  margin: -0.25rem 0 0.75rem;
+}
+
+.bandeau-telephone {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 0.75rem;
+  border-radius: var(--rayon-petit);
+  background: var(--primaire-clair);
+}
+
+.bandeau-texte {
+  flex: 1;
+  min-width: 180px;
+  font-weight: 600;
+}
+
+.point {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--alerte);
+  flex: none;
+}
+
+.point.ok {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgb(34 197 94 / 25%);
+}
+
+.appairage .etapes {
+  padding-left: 1.2rem;
+  margin: 0 0 0.75rem;
+}
+
+.appairage .etapes li {
+  margin-bottom: 0.3rem;
+}
+
+.qr-cadre {
+  display: grid;
+  place-items: center;
+  margin: 0.5rem 0;
+}
+
+.qr-appairage {
+  width: min(280px, 70vw);
+  height: min(280px, 70vw);
+  background: #fff;
+  border-radius: var(--rayon-petit);
+  padding: 8px;
+}
+
+.statut-appairage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.historique-distant {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+}
+
+.historique-distant li {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--bordure);
+}
+
+.coche {
+  color: var(--entree);
+  font-weight: 800;
+}

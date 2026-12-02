@@ -30,6 +30,9 @@ import { pageHistorique } from "./pages/historique";
 import { pageEtiquettes } from "./pages/etiquettes";
 import { pageReglages } from "./pages/reglages";
 import { pageUtilisateurs } from "./pages/utilisateurs";
+import { pageTelecommande } from "./pages/telecommande";
+import { estNotreSession } from "./appairage";
+import { bip } from "./scanner";
 
 /** Une page reçoit son conteneur et ses paramètres ; elle renvoie éventuellement une fonction de nettoyage. */
 export type Page = (conteneur: HTMLElement, params: Parametres) => void | (() => void);
@@ -202,14 +205,25 @@ async function lancerApplication(): Promise<void> {
 
   // Scanner USB : un code scanné n'importe où ouvre la page Scanner.
   detacherClavier?.();
-  detacherClavier = ecouterScannerClavier((code) => {
-    if (routeCourante().chemin[0] === "scanner") bus.emit("scan:code", code);
-    else allerA(`scanner?code=${encodeURIComponent(code)}`);
-  });
+  detacherClavier = ecouterScannerClavier(recevoirCode);
   afficherRoute();
 }
 
 // --------------------------------------------------------------- Événements
+
+/** Code reçu d'un scanner USB ou d'un téléphone appairé : traité par la page Scanner. */
+function recevoirCode(code: string): void {
+  if (routeCourante().chemin[0] === "scanner") bus.emit("scan:code", code);
+  else allerA(`scanner?code=${encodeURIComponent(code)}`);
+}
+
+// Téléphone utilisé comme douchette : le code arrive par le temps réel.
+bus.on("ws:scan_distant", (d) => {
+  const { session, code } = d as { session: string; code: string };
+  if (!estNotreSession(session) || !etat.utilisateur) return;
+  bip(true);
+  recevoirCode(code);
+});
 
 window.addEventListener("hashchange", afficherRoute);
 bus.on("ws:reglages", () => void chargerReglages().catch(() => undefined));
@@ -323,6 +337,12 @@ async function preparerServeur(): Promise<boolean> {
 /** Démarrage de l'interface. */
 async function demarrer(): Promise<void> {
   appliquerTheme();
+  // Téléphone qui a scanné le QR « scanner avec mon téléphone » du PC : page dédiée, sans connexion.
+  const telecommande = /^#\/telecommande\/([0-9a-f]{16,128})$/i.exec(window.location.hash);
+  if (telecommande && !estTauri) {
+    pageTelecommande(racine, telecommande[1]);
+    return;
+  }
   try {
     if (!(await preparerServeur())) return;
     const jeton = lireLocal("jeton");
