@@ -270,7 +270,8 @@ mod tests {
     /// Démarre un vrai serveur Scantock et vérifie l'épinglage du certificat.
     #[tokio::test]
     async fn requetes_http_et_https_epinglees() {
-        let dossier = std::env::temp_dir().join(format!("scantock-app-test-{}", std::process::id()));
+        let dossier =
+            std::env::temp_dir().join(format!("scantock-app-test-{}", std::process::id()));
         let serveur = scantock_server::demarrer(scantock_server::Config {
             dossier_donnees: dossier.clone(),
             adresse: std::net::IpAddr::from([127, 0, 0, 1]),
@@ -284,9 +285,15 @@ mod tests {
         let empreinte = serveur.info.empreinte.clone().expect("empreinte");
 
         // HTTP simple.
-        let r = requete("GET", "http://127.0.0.1:18080/api/v1/statut", &[], Vec::new(), None)
-            .await
-            .expect("requête HTTP");
+        let r = requete(
+            "GET",
+            "http://127.0.0.1:18080/api/v1/statut",
+            &[],
+            Vec::new(),
+            None,
+        )
+        .await
+        .expect("requête HTTP");
         assert_eq!(r.statut, 200);
         assert!(String::from_utf8_lossy(&r.corps).contains("Scantock"));
 
