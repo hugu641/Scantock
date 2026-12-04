@@ -28,3 +28,4 @@ keystore.properties
 .vscode/
 *.log
 .env
+.ca-proxy.crt
