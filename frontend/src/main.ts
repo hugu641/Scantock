@@ -31,7 +31,7 @@ import { pageEtiquettes } from "./pages/etiquettes";
 import { pageReglages } from "./pages/reglages";
 import { pageUtilisateurs } from "./pages/utilisateurs";
 import { pageTelecommande } from "./pages/telecommande";
-import { estNotreSession } from "./appairage";
+import { estNotreSession, marquerCodeDistant } from "./appairage";
 import { bip } from "./scanner";
 
 /** Une page reçoit son conteneur et ses paramètres ; elle renvoie éventuellement une fonction de nettoyage. */
@@ -222,6 +222,7 @@ bus.on("ws:scan_distant", (d) => {
   const { session, code } = d as { session: string; code: string };
   if (!estNotreSession(session) || !etat.utilisateur) return;
   bip(true);
+  marquerCodeDistant(code);
   recevoirCode(code);
 });
 

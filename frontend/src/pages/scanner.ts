@@ -8,7 +8,16 @@ import { bus, ecrireLocal, lireLocal, peut } from "../etat";
 import { nombre, t } from "../i18n";
 import type { Parametres } from "../main";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
-import { appairageActif, arreterAppairage, estOrdinateur, ouvrirAppairage } from "../appairage";
+import {
+  appairageActif,
+  arreterAppairage,
+  estCodeDistant,
+  estNotreSession,
+  estOrdinateur,
+  libererCreation,
+  ouvrirAppairage,
+  reserverCreationPC,
+} from "../appairage";
 import type { Produit } from "../types";
 
 type ActionRafale = "entree" | "sortie" | "comptage";
@@ -71,20 +80,63 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
     );
   };
 
+  /** Code inconnu affiché (pour suivre une création faite sur le téléphone). */
+  let codeInconnu: string | null = null;
+  /** Vrai pendant que ce PC remplit le formulaire de création. */
+  let creationIci = false;
+
   const afficherInconnu = (code: string) => {
     produitAffiche = null;
+    codeInconnu = code;
+    creationIci = false;
+    const zoneCreation = h("div");
+    const formulaireIci = () => {
+      creationIci = true;
+      remplacer(
+        zoneCreation,
+        h("h2", null, t("scan.creer_produit")),
+        formulaireProduit(null, { code }, (p) => {
+          creationIci = false;
+          afficherProduit(p);
+        }, () => {
+          creationIci = false;
+          if (estCodeDistant(code)) {
+            libererCreation(code);
+            choixDistant();
+          } else remplacer(resultat);
+        }),
+      );
+    };
+    // Code venu du téléphone : la création peut se faire ici OU sur le téléphone.
+    const choixDistant = () => {
+      const ici = h("button", { class: "btn btn-primaire" }, icone("plus"), t("scan.creer_sur_pc"));
+      ici.addEventListener("click", () =>
+        void occupe(ici, async () => {
+          if (await reserverCreationPC(code)) formulaireIci();
+        }),
+      );
+      remplacer(zoneCreation, h("p", { class: "discret" }, t("scan.inconnu_telephone")), h("div", { class: "actions gauche" }, ici));
+    };
+    if (!peut("utilisateur")) remplacer(zoneCreation, h("p", { class: "discret" }, t("scan.inconnu_lecture")));
+    else if (estCodeDistant(code)) choixDistant();
+    else formulaireIci();
+    afficherCreationTelephone = (ou) => {
+      if (creationIci) return;
+      if (ou === "telephone") {
+        remplacer(zoneCreation, h("div", { class: "bandeau-attente" }, h("span", { class: "spinner" }), h("strong", null, t("scan.creation_telephone"))));
+      } else if (peut("utilisateur")) choixDistant();
+    };
     remplacer(
       resultat,
       h(
         "div",
         { class: "carte" },
         h("div", { class: "bandeau-inconnu" }, icone("alerte"), h("div", null, h("strong", null, t("scan.inconnu")), h("div", { class: "code" }, code))),
-        peut("utilisateur")
-          ? h("div", null, h("h2", null, t("scan.creer_produit")), formulaireProduit(null, { code }, afficherProduit, () => remplacer(resultat)))
-          : h("p", { class: "discret" }, t("scan.inconnu_lecture")),
+        zoneCreation,
       ),
     );
   };
+  let afficherCreationTelephone: ((ou: "telephone" | "pc" | null) => void) | null = null;
 
   /** Cherche un code ; renvoie le produit ou `null` s'il est inconnu. */
   const chercher = async (code: string): Promise<Produit | null> => {
@@ -110,19 +162,24 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
               {
                 class: "btn btn-petit",
                 on: {
-                  click: () => {
+                  click: async () => {
+                    const distant = estCodeDistant(l.code);
+                    if (distant && !(await reserverCreationPC(l.code))) return;
+                    let cree = false;
                     const f = fenetre(
                       t("scan.creer_produit"),
-                      formulaireProduit(null, { code: l.code, quantite: action === "comptage" ? l.compte : 0 }, (cree) => {
+                      formulaireProduit(null, { code: l.code, quantite: action === "comptage" ? l.compte : 0 }, (nouveau) => {
+                        cree = true;
+                        const creeLocal = nouveau;
                         f.fermer();
                         lignes.delete(`c${l.code}`);
-                        l.produit = cree;
+                        l.produit = creeLocal;
                         // En comptage, le compte devient la quantité initiale (et reste à valider).
-                        lignes.set(`p${cree.id}`, l);
+                        lignes.set(`p${creeLocal.id}`, l);
                         majLigne(l);
                         majResume();
                       }),
-                      { large: true },
+                      { large: true, surFermeture: () => { if (distant && !cree) libererCreation(l.code); } },
                     );
                   },
                 },
@@ -408,8 +465,27 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
   const desabonnements = [
     bus.on("scan:code", (c) => void traiter(String(c)).catch(toastErreur)),
     bus.on("appairage", majBandeau),
+    bus.on("ws:creation_distante", (d) => {
+      const { session, code, ou } = d as { session: string; code: string; ou: "telephone" | "pc" | null };
+      if (estNotreSession(session) && code === codeInconnu && produitAffiche === null) afficherCreationTelephone?.(ou);
+    }),
     bus.on("ws:produit", (p) => {
       const maj = p as Produit;
+      // Article inconnu créé sur le téléphone (ou un autre poste) : on affiche sa fiche.
+      if (!rafale && codeInconnu && produitAffiche === null && !creationIci && maj.codes.includes(codeInconnu)) {
+        codeInconnu = null;
+        afficherProduit(maj);
+        return;
+      }
+      for (const l of [...lignes.values()]) {
+        if (!l.produit && maj.codes.includes(l.code)) {
+          lignes.delete(`c${l.code}`);
+          l.produit = maj;
+          lignes.set(`p${maj.id}`, l);
+          majLigne(l);
+          majResume();
+        }
+      }
       if (!rafale && produitAffiche?.id === maj.id) {
         // On ne remplace pas le panneau si l'utilisateur est en train de saisir.
         const actif = document.activeElement;

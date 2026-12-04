@@ -2237,3 +2237,69 @@ pre.exemple {
   flex: 0 1 auto;
   margin-right: auto;
 }
+
+/* ------------------------------------------------ Téléphone douchette */
+
+.telecommande {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.telecommande .btn-geant {
+  margin: 0.25rem 0 0;
+}
+
+.entete-telephone {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.resultat-telephone:not(:empty) {
+  border-top: 1px solid var(--bordure);
+  padding-top: 0.9rem;
+  margin-top: 0.25rem;
+}
+
+.message-envoi {
+  color: var(--entree);
+  font-weight: 700;
+  text-align: center;
+}
+
+.bandeau-inconnu.colonne {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.bandeau-inconnu.colonne p {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+
+.bandeau-attente {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--rayon-petit);
+  background: var(--inventaire-clair);
+}
+
+.boutons-pile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.apercu-photo img {
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+}
+
+.actions.gauche {
+  justify-content: flex-start;
+}

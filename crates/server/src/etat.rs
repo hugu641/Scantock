@@ -36,6 +36,13 @@ pub enum Evenement {
     TelephoneConnecte { session: String },
     /// Un code a été scanné par un téléphone appairé à un PC.
     ScanDistant { session: String, code: String },
+    /// Création d'un article inconnu : réservée par le « telephone » ou le « pc »,
+    /// ou libérée (`ou` vide). Un seul des deux peut créer l'article.
+    CreationDistante {
+        session: String,
+        code: String,
+        ou: Option<String>,
+    },
 }
 
 /// Appairage « téléphone douchette » : le téléphone envoie ses scans à un PC.
@@ -45,6 +52,12 @@ pub struct Appairage {
     pub session: String,
     /// Utilisateur du PC qui a créé l'appairage.
     pub utilisateur: String,
+    /// Son identifiant (auteur des articles créés depuis le téléphone).
+    pub utilisateur_id: i64,
+    /// Vrai si cet utilisateur peut créer des articles (rôle utilisateur ou admin).
+    pub peut_creer: bool,
+    /// Créations en cours : code → (« telephone » ou « pc », date de réservation).
+    pub creations: HashMap<String, (String, Instant)>,
     pub expire: Instant,
 }
 
@@ -102,6 +115,8 @@ impl Deref for Etat {
 
 /// Durée de validité d'un appairage de scan à distance.
 const DUREE_APPAIRAGE: Duration = Duration::from_secs(12 * 3600);
+/// Durée maximale d'une réservation de création (abandon sans réponse).
+const DUREE_RESERVATION: Duration = Duration::from_secs(10 * 60);
 /// Nombre maximal d'appairages simultanés.
 const APPAIRAGES_MAX: usize = 100;
 
@@ -191,7 +206,10 @@ impl Etat {
 
 impl Etat {
     /// Crée un appairage de scan à distance. Renvoie (jeton secret, session publique).
-    pub fn creer_appairage(&self, utilisateur: &str) -> Result<(String, String), Erreur> {
+    pub fn creer_appairage(
+        &self,
+        utilisateur: &scantock_core::modeles::Utilisateur,
+    ) -> Result<(String, String), Erreur> {
         let mut a = self
             .appairages
             .lock()
@@ -209,7 +227,10 @@ impl Etat {
             jeton.clone(),
             Appairage {
                 session: session.clone(),
-                utilisateur: utilisateur.to_string(),
+                utilisateur: utilisateur.nom.clone(),
+                utilisateur_id: utilisateur.id,
+                peut_creer: utilisateur.role >= scantock_core::modeles::Role::Utilisateur,
+                creations: HashMap::new(),
                 expire: maintenant + DUREE_APPAIRAGE,
             },
         );
@@ -220,6 +241,61 @@ impl Etat {
     pub fn appairage(&self, jeton: &str) -> Option<Appairage> {
         let a = self.appairages.lock().ok()?;
         a.get(jeton).filter(|x| x.expire > Instant::now()).cloned()
+    }
+
+    /// Réserve la création d'un article inconnu pour le « telephone » ou le « pc ».
+    /// Refusé si l'autre appareil a déjà commencé.
+    pub fn reserver_creation(&self, jeton: &str, code: &str, ou: &str) -> Result<(), Erreur> {
+        let mut a = self
+            .appairages
+            .lock()
+            .map_err(|_| Erreur::Interne("verrou empoisonné".into()))?;
+        let app = a
+            .get_mut(jeton)
+            .filter(|x| x.expire > Instant::now())
+            .ok_or_else(|| Erreur::introuvable("Appairage expiré"))?;
+        let maintenant = Instant::now();
+        app.creations
+            .retain(|_, (_, depuis)| maintenant.duration_since(*depuis) < DUREE_RESERVATION);
+        if let Some((autre, _)) = app.creations.get(code) {
+            if autre != ou {
+                return Err(Erreur::conflit(if autre == "telephone" {
+                    "Création déjà en cours sur le téléphone"
+                } else {
+                    "Création déjà en cours sur le PC"
+                }));
+            }
+        }
+        app.creations
+            .insert(code.to_string(), (ou.to_string(), maintenant));
+        Ok(())
+    }
+
+    /// Appareil qui crée actuellement l'article de ce code, s'il y en a un.
+    pub fn creation_en_cours(&self, jeton: &str, code: &str) -> Option<String> {
+        let a = self.appairages.lock().ok()?;
+        let (ou, depuis) = a.get(jeton)?.creations.get(code)?;
+        (depuis.elapsed() < DUREE_RESERVATION).then(|| ou.clone())
+    }
+
+    /// Libère la réservation d'un code (création terminée ou abandonnée).
+    pub fn liberer_creation(&self, jeton: &str, code: &str) {
+        if let Ok(mut a) = self.appairages.lock() {
+            if let Some(app) = a.get_mut(jeton) {
+                app.creations.remove(code);
+            }
+        }
+    }
+
+    /// Libère un code dans tous les appairages (article créé depuis n'importe où).
+    pub fn liberer_code_partout(&self, codes: &[String]) {
+        if let Ok(mut a) = self.appairages.lock() {
+            for app in a.values_mut() {
+                for c in codes {
+                    app.creations.remove(c);
+                }
+            }
+        }
     }
 
     /// Met fin à un appairage.

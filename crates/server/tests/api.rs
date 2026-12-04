@@ -490,7 +490,7 @@ async fn scan_distant_telephone_vers_pc() {
     let (s, v) = appel(&app, "GET", &url, None, None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["utilisateur"], "Admin");
-    let (s, _) = appel(
+    let (s, v) = appel(
         &app,
         "POST",
         &format!("{url}/code"),
@@ -498,7 +498,9 @@ async fn scan_distant_telephone_vers_pc() {
         Some(json!({"code": " 3017620422003 "})),
     )
     .await;
-    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["code"], "3017620422003");
+    assert!(v["produit"].is_null());
     let (s, _) = appel(
         &app,
         "POST",
@@ -603,4 +605,111 @@ async fn alerte_ntfy_quand_le_stock_passe_sous_le_seuil() {
         .as_str()
         .unwrap_or("")
         .contains("il reste 3 pièce"));
+}
+
+#[tokio::test]
+async fn creation_depuis_le_telephone_ou_le_pc_jamais_les_deux() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let (_, v) = appel(&app, "POST", "/api/v1/scan-distant", Some(&j), None).await;
+    let url = format!(
+        "/api/v1/scan-distant/{}",
+        v["jeton"].as_str().expect("jeton")
+    );
+    let reserver = |code: &str, ou: &str| json!({"code": code, "ou": ou});
+
+    // Le téléphone réserve la création : le PC est refusé.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/creation"),
+        None,
+        Some(reserver("NEUF-1", "telephone")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &format!("{url}/creation"),
+        None,
+        Some(reserver("NEUF-1", "pc")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["erreur"], "Création déjà en cours sur le téléphone");
+    let (_, v) = appel(
+        &app,
+        "GET",
+        &format!("{url}/produit?code=NEUF-1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(v["creation"], "telephone");
+
+    // Le téléphone crée l'article (sans être connecté) : la réservation est libérée.
+    let (_, r) = appel(&app, "GET", &format!("{url}/referentiels"), None, None).await;
+    assert!(r["categories"].is_array());
+    let (s, p) = appel(
+        &app,
+        "POST",
+        &format!("{url}/produits"),
+        None,
+        Some(json!({"code": "NEUF-1", "nom": "Article neuf", "quantite": 2})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let (_, v) = appel(
+        &app,
+        "GET",
+        &format!("{url}/produit?code=NEUF-1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(v["produit"]["nom"], "Article neuf");
+    assert!(v["creation"].is_null());
+    // L'historique attribue la création à l'utilisateur du PC.
+    let (_, m) = appel(&app, "GET", "/api/v1/mouvements", Some(&j), None).await;
+    assert_eq!(m["mouvements"][0]["utilisateur_nom"], "Admin");
+
+    // Le PC réserve un autre code : le téléphone ne peut pas le créer.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/creation"),
+        None,
+        Some(reserver("NEUF-2", "pc")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/produits"),
+        None,
+        Some(json!({"code": "NEUF-2", "nom": "Doublon"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    // Le PC abandonne : le téléphone peut alors le créer.
+    let (s, _) = appel(
+        &app,
+        "DELETE",
+        &format!("{url}/creation?code=NEUF-2"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("{url}/creation"),
+        None,
+        Some(reserver("NEUF-2", "telephone")),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
 }

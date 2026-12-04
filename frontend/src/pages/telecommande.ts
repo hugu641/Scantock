@@ -1,29 +1,65 @@
 // Page « téléphone douchette » : ouverte sur le téléphone en scannant le QR affiché
 // sur le PC. Aucune connexion n'est nécessaire : le lien secret autorise uniquement
-// l'envoi de codes vers ce PC.
+// l'envoi de codes vers ce PC et la création d'articles au nom de l'utilisateur du PC.
+//
+// Après chaque scan, l'article s'affiche. S'il est inconnu, le téléphone propose de
+// le créer (ici, avec une photo, ou sur le PC) : jamais sur les deux à la fois.
 
-import { api, ErreurApi } from "../api";
-import { h, icone, remplacer } from "../dom";
-import { t } from "../i18n";
+import { api, apiFichier, ErreurApi, urlApi } from "../api";
+import { champ, fenetre, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
+import { nombre, t } from "../i18n";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
+import type { Categorie, Emplacement, Produit } from "../types";
+import { reduireImage } from "./produit";
+
+interface InfoAppairage {
+  utilisateur: string;
+  nom_entreprise: string | null;
+  peut_creer: boolean;
+}
+
+interface EtatCode {
+  code: string;
+  produit: Produit | null;
+  /** Appareil qui crée l'article : « telephone », « pc » ou rien. */
+  creation: "telephone" | "pc" | null;
+}
 
 export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   const chemin = `/scan-distant/${encodeURIComponent(jeton)}`;
   const zone = h("div", { class: "carte carte-etroite telecommande" });
-  const historique = h("ul", { class: "historique-distant" });
+  const resultat = h("div", { class: "resultat-telephone", "aria-live": "polite" });
+  let info: InfoAppairage = { utilisateur: "", nom_entreprise: null, peut_creer: false };
+  /** Arrête le suivi en cours (attente d'une création sur le PC, mise à jour du stock). */
+  let arreterSuivi: (() => void) | null = null;
   remplacer(racine, h("div", { class: "ecran-centre" }, h("div", null, zone)));
 
-  /** Envoie un code au PC ; renvoie le message à afficher. */
-  const envoyer = async (brut: string): Promise<string> => {
-    const code = normaliserCode(brut);
-    if (!code) return "";
-    await api("POST", `${chemin}/code`, { code });
-    historique.prepend(h("li", null, h("span", { class: "coche" }, "✓"), h("code", null, code)));
-    while (historique.children.length > 8) historique.lastElementChild?.remove();
-    return t("telecommande.envoye", { code });
+  const stopSuivi = () => {
+    arreterSuivi?.();
+    arreterSuivi = null;
   };
 
-  const erreur = (e: unknown) => {
+  /** Interroge régulièrement le serveur au sujet d'un code. */
+  const suivre = (code: string, fn: (e: EtatCode) => boolean, intervalle = 1500) => {
+    stopSuivi();
+    let actif = true;
+    const boucle = async () => {
+      while (actif) {
+        await new Promise((r) => setTimeout(r, intervalle));
+        if (!actif) return;
+        try {
+          if (fn(await api<EtatCode>("GET", `${chemin}/produit?code=${encodeURIComponent(code)}`))) return;
+        } catch {
+          /* réseau momentanément indisponible : on réessaie */
+        }
+      }
+    };
+    void boucle();
+    arreterSuivi = () => (actif = false);
+  };
+
+  const erreurFatale = (e: unknown) => {
+    stopSuivi();
     const expire = e instanceof ErreurApi && e.code === "appairage_expire";
     remplacer(
       zone,
@@ -33,26 +69,300 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
     );
   };
 
-  const afficher = (info: { utilisateur: string; nom_entreprise: string | null }) => {
-    const saisie = h("input", { type: "text", inputmode: "text", placeholder: t("telecommande.saisie"), autocomplete: "off" });
-    const envoyerSaisie = () => {
-      const v = saisie.value;
-      saisie.value = "";
-      envoyer(v)
-        .then(() => bip(true))
-        .catch((e) => {
-          bip(false);
-          erreur(e);
-        });
-    };
-    saisie.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") envoyerSaisie();
+  // ------------------------------------------------------------- Affichages
+
+  /** Fiche de l'article scanné. */
+  const afficherProduit = (p: Produit, message?: string) => {
+    const photo = p.photo
+      ? h("img", { class: "photo-fiche", alt: "", src: urlApi(`${chemin}/photos/${encodeURIComponent(p.photo)}`) })
+      : h("span", { class: "photo-fiche miniature-vide" }, icone("stock"));
+    remplacer(
+      resultat,
+      h(
+        "div",
+        { class: `fiche-produit${p.stock_bas ? " stock-bas" : ""}` },
+        photo,
+        h(
+          "div",
+          { class: "fiche-texte" },
+          h("h2", null, p.nom),
+          h("div", { class: "discret code" }, p.code),
+          p.categorie_nom ? h("div", { class: "petit" }, p.categorie_nom) : null,
+          p.emplacement_nom ? h("div", { class: "petit" }, `📍 ${p.emplacement_nom}`) : null,
+        ),
+        h("div", { class: "fiche-stock" }, h("span", { class: "qte-grande" }, nombre(p.quantite)), h("span", { class: "unite" }, p.unite)),
+      ),
+      message ? h("p", { class: "message-envoi" }, "✓ ", message) : null,
+    );
+  };
+
+  /** Article inconnu : proposer la création (ici ou sur le PC). */
+  const afficherInconnu = (e: EtatCode) => {
+    if (e.creation === "pc") return attendrePC(e.code);
+    if (e.creation === "telephone") return void formulaire(e.code);
+    stopSuivi();
+    const oui = h("button", { class: "btn btn-primaire btn-large" }, icone("camera"), t("telecommande.creer_ici"));
+    oui.addEventListener("click", () =>
+      void occupe(oui, async () => {
+        if (await reserver(e.code, "telephone")) void formulaire(e.code);
+      }),
+    );
+    const surPC = h("button", { class: "btn btn-large" }, icone("serveur"), t("telecommande.creer_pc"));
+    surPC.addEventListener("click", () =>
+      void occupe(surPC, async () => {
+        if (await reserver(e.code, "pc")) attendrePC(e.code);
+      }),
+    );
+    remplacer(
+      resultat,
+      h(
+        "div",
+        { class: "bandeau-inconnu colonne" },
+        h("div", { class: "ligne" }, icone("alerte"), h("div", null, h("strong", null, t("telecommande.inconnu")), h("div", { class: "code" }, e.code))),
+        h("p", null, t("telecommande.question_creer")),
+      ),
+      h(
+        "div",
+        { class: "boutons-pile" },
+        info.peut_creer ? oui : null,
+        surPC,
+        h("button", { class: "btn", on: { click: () => remplacer(resultat) } }, t("telecommande.non")),
+      ),
+    );
+    // Si le PC commence la création entre-temps, on l'affiche.
+    suivre(e.code, (maj) => {
+      if (maj.produit) {
+        afficherProduit(maj.produit, t("telecommande.cree_ailleurs"));
+        return true;
+      }
+      if (maj.creation === "pc") {
+        attendrePC(e.code);
+        return true;
+      }
+      return false;
     });
+  };
+
+  /**
+   * Réserve la création. Renvoie `false` si l'autre appareil a déjà commencé
+   * (on affiche alors son avancement).
+   */
+  const reserver = async (code: string, ou: "telephone" | "pc"): Promise<boolean> => {
+    try {
+      await api("POST", `${chemin}/creation`, { code, ou });
+      return true;
+    } catch (err) {
+      if (!(err instanceof ErreurApi) || err.statut !== 409) throw err;
+      toast(err.message, "info");
+      const e = await api<EtatCode>("GET", `${chemin}/produit?code=${encodeURIComponent(code)}`);
+      if (e.produit) afficherProduit(e.produit);
+      else attendrePC(code);
+      return false;
+    }
+  };
+
+  /** La création se fait sur le PC : on attend l'article. */
+  const attendrePC = (code: string) => {
+    const annuler = h("button", { class: "btn" }, t("commun.annuler"));
+    annuler.addEventListener("click", () =>
+      void occupe(annuler, async () => {
+        await api("DELETE", `${chemin}/creation?code=${encodeURIComponent(code)}`);
+        stopSuivi();
+        remplacer(resultat);
+      }),
+    );
+    remplacer(
+      resultat,
+      h(
+        "div",
+        { class: "bandeau-attente" },
+        h("span", { class: "spinner" }),
+        h("div", null, h("strong", null, t("telecommande.attente_pc")), h("div", { class: "code petit" }, code)),
+      ),
+      h("div", { class: "boutons-pile" }, annuler),
+    );
+    suivre(code, (e) => {
+      if (e.produit) {
+        bip(true);
+        afficherProduit(e.produit, t("telecommande.cree_sur_pc"));
+        return true;
+      }
+      if (!e.creation) {
+        // Le PC a abandonné : on repropose les choix.
+        afficherInconnu(e);
+        return true;
+      }
+      return false;
+    });
+  };
+
+  /** Formulaire de création sur le téléphone, avec photo. */
+  const formulaire = async (code: string) => {
+    stopSuivi();
+    remplacer(resultat, h("p", { class: "centre" }, h("span", { class: "spinner" }), t("commun.chargement")));
+    let ref: { categories: Categorie[]; emplacements: Emplacement[]; unites: string | null };
+    try {
+      ref = await api("GET", `${chemin}/referentiels`);
+    } catch (e) {
+      toastErreur(e);
+      return;
+    }
+    let unites: string[] = ["pièce"];
+    try {
+      const u = JSON.parse(ref.unites ?? "[]");
+      if (Array.isArray(u) && u.length) unites = u.map(String);
+    } catch {
+      /* unités par défaut */
+    }
+    const nom = h("input", { type: "text", maxlength: "200", required: true, autocomplete: "off" });
+    const categorie = liste([{ valeur: "", libelle: t("produit.aucune") }, ...ref.categories.map((c) => ({ valeur: String(c.id), libelle: c.nom }))], "");
+    const emplacement = liste([{ valeur: "", libelle: t("produit.aucun") }, ...ref.emplacements.map((e) => ({ valeur: String(e.id), libelle: e.nom }))], "");
+    const unite = liste(unites.map((u) => ({ valeur: u, libelle: u })), unites[0]);
+    const quantite = h("input", { type: "number", inputmode: "decimal", min: "0", step: "any", props: { value: "1" } });
+    const seuil = h("input", { type: "number", inputmode: "decimal", min: "0", step: "any", props: { value: "0" } });
+
+    // Photo prise avec l'appareil photo du téléphone.
+    let photo: Blob | null = null;
+    const apercu = h("div", { class: "apercu-photo" });
+    const entreePhoto = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+    const boutonPhoto = h("button", { class: "btn btn-large", type: "button", on: { click: () => entreePhoto.click() } }, icone("camera"), t("telecommande.prendre_photo"));
+    entreePhoto.addEventListener("change", async () => {
+      const f = entreePhoto.files?.[0];
+      if (!f) return;
+      photo = await reduireImage(f);
+      const url = URL.createObjectURL(photo);
+      remplacer(apercu, h("img", { src: url, alt: "", class: "photo-grande" }));
+      remplacer(boutonPhoto, icone("camera"), t("telecommande.reprendre_photo"));
+    });
+
+    const creer = h("button", { class: "btn btn-primaire btn-large", type: "submit" }, t("produit.creer"));
+    const annuler = h("button", { class: "btn", type: "button" }, t("commun.annuler"));
+    annuler.addEventListener("click", () =>
+      void occupe(annuler, async () => {
+        await api("DELETE", `${chemin}/creation?code=${encodeURIComponent(code)}`);
+        remplacer(resultat);
+      }),
+    );
+    const nombreOu = (s: string, d: number) => {
+      const v = parseFloat(s.replace(",", "."));
+      return Number.isFinite(v) && v >= 0 ? v : d;
+    };
+    remplacer(
+      resultat,
+      h(
+        "form",
+        {
+          class: "formulaire",
+          on: {
+            submit: (ev) => {
+              ev.preventDefault();
+              void occupe(creer, async () => {
+                let p = await api<Produit>("POST", `${chemin}/produits`, {
+                  code,
+                  nom: nom.value,
+                  categorie_id: categorie.value ? Number(categorie.value) : null,
+                  emplacement_id: emplacement.value ? Number(emplacement.value) : null,
+                  unite: unite.value,
+                  quantite: nombreOu(quantite.value, 0),
+                  seuil_min: nombreOu(seuil.value, 0),
+                });
+                if (photo) {
+                  try {
+                    p = await apiFichier<Produit>("POST", `${chemin}/produits/${p.id}/photo`, photo, photo.type || "image/jpeg");
+                  } catch (e) {
+                    toastErreur(e);
+                  }
+                }
+                bip(true);
+                afficherProduit(p, t("telecommande.cree"));
+              });
+            },
+          },
+        },
+        h("h2", null, t("scan.creer_produit")),
+        h("div", { class: "code discret" }, code),
+        apercu,
+        boutonPhoto,
+        entreePhoto,
+        champ(t("produit.nom"), nom),
+        champ(t("produit.categorie"), categorie),
+        champ(t("produit.emplacement"), emplacement),
+        h("div", { class: "grille-2" }, champ(t("produit.quantite_initiale"), quantite), champ(t("produit.unite"), unite)),
+        champ(t("produit.seuil_min"), seuil, t("produit.seuil_aide")),
+        creer,
+        h("div", { class: "actions" }, annuler),
+      ),
+    );
+    nom.focus();
+  };
+
+  // -------------------------------------------------------------- Envoi
+
+  /** Envoie un code au PC puis affiche le résultat sur le téléphone. */
+  const envoyer = async (brut: string): Promise<void> => {
+    const code = normaliserCode(brut);
+    if (!code) return;
+    stopSuivi();
+    let e: EtatCode;
+    try {
+      e = await api<EtatCode>("POST", `${chemin}/code`, { code });
+    } catch (err) {
+      bip(false);
+      if (err instanceof ErreurApi && err.code === "appairage_expire") return erreurFatale(err);
+      throw err;
+    }
+    if (e.produit) {
+      afficherProduit(e.produit, t("telecommande.envoye_pc"));
+      // Le PC applique son action (ajout, retrait…) : on affiche le stock à jour.
+      const avant = e.produit.quantite;
+      suivre(
+        code,
+        (maj) => {
+          if (maj.produit && maj.produit.quantite !== avant) {
+            afficherProduit(maj.produit, t("telecommande.stock_a_jour"));
+            return true;
+          }
+          return false;
+        },
+        800,
+      );
+      setTimeout(() => stopSuivi(), 6000);
+    } else {
+      bip(false);
+      afficherInconnu(e);
+    }
+  };
+
+  const saisieManuelle = () => {
+    const champCode = h("input", { type: "text", autocomplete: "off", autocapitalize: "characters", enterkeyhint: "send" });
+    const ok = h("button", { class: "btn btn-primaire", type: "submit" }, t("telecommande.envoyer"));
+    const f = fenetre(
+      t("telecommande.saisie_titre"),
+      h(
+        "form",
+        {
+          on: {
+            submit: (ev) => {
+              ev.preventDefault();
+              void occupe(ok, async () => {
+                await envoyer(champCode.value);
+                f.fermer();
+              });
+            },
+          },
+        },
+        champ(t("telecommande.saisie"), champCode),
+        h("div", { class: "actions" }, ok),
+      ),
+    );
+    champCode.focus();
+  };
+
+  const afficherAccueil = () => {
     const camera = cameraDisponible();
     remplacer(
       zone,
-      h("div", { class: "connexion-marque" }, h("span", { class: "logo-defaut grand" }, icone("scanner")), h("h1", null, info.nom_entreprise || "Scantock")),
-      h("p", { class: "centre" }, t("telecommande.relie", { nom: info.utilisateur })),
+      h("div", { class: "entete-telephone" }, h("span", { class: "logo-defaut" }, icone("scanner")), h("div", null, h("strong", null, info.nom_entreprise || "Scantock"), h("div", { class: "petit discret" }, t("telecommande.relie", { nom: info.utilisateur })))),
       camera
         ? h(
             "button",
@@ -60,19 +370,23 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
               class: "btn btn-primaire btn-geant",
               on: {
                 click: () =>
-                  void scannerCamera({ rafale: true, titre: t("telecommande.titre"), surCode: envoyer }).catch((e) => erreur(e)),
+                  void scannerCamera({ titre: t("telecommande.titre"), surCode: (c) => envoyer(c) }).catch(toastErreur),
               },
             },
             icone("camera"),
             t("telecommande.scanner"),
           )
         : h("p", { class: "avertissement" }, t("scan.https_requis")),
-      h("p", { class: "discret petit centre" }, t("telecommande.aide")),
-      h("div", { class: "ligne" }, saisie, h("button", { class: "btn", on: { click: envoyerSaisie } }, t("telecommande.envoyer"))),
-      historique,
+      h("button", { class: "btn btn-large", on: { click: saisieManuelle } }, icone("modifier"), t("telecommande.saisie_manuelle")),
+      resultat,
     );
   };
 
   remplacer(zone, h("p", { class: "centre" }, h("span", { class: "spinner" }), t("commun.chargement")));
-  api<{ utilisateur: string; nom_entreprise: string | null }>("GET", chemin).then(afficher).catch(erreur);
+  api<InfoAppairage>("GET", chemin)
+    .then((i) => {
+      info = i;
+      afficherAccueil();
+    })
+    .catch(erreurFatale);
 }

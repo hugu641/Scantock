@@ -4,7 +4,7 @@
 // l'ouvre (appareil photo → navigateur), scanne les articles, et chaque code arrive
 // ici en temps réel par le WebSocket (événement `scan_distant`).
 
-import { api, requete, urlImage } from "./api";
+import { api, ErreurApi, requete, urlImage } from "./api";
 import { fenetre, h, icone, remplacer, toast } from "./dom";
 import { bus } from "./etat";
 import { t } from "./i18n";
@@ -110,3 +110,42 @@ bus.on("ws:telephone_connecte", (d) => {
   courant.telephoneConnecte = true;
   bus.emit("appairage");
 });
+
+// ------------------------------------------------ Création d'un article inconnu
+
+/** Codes reçus du téléphone (pour proposer la création « ici ou sur le téléphone »). */
+const codesDistants = new Set<string>();
+
+/** Mémorise qu'un code vient du téléphone appairé. */
+export function marquerCodeDistant(code: string): void {
+  codesDistants.add(code);
+  if (codesDistants.size > 200) codesDistants.delete(codesDistants.values().next().value as string);
+}
+
+/** Vrai si ce code a été scanné par le téléphone appairé (toujours relié). */
+export function estCodeDistant(code: string): boolean {
+  return !!courant && codesDistants.has(code);
+}
+
+/**
+ * Réserve la création de l'article sur le PC. Renvoie `false` (avec un message)
+ * si le téléphone a déjà commencé à le créer.
+ */
+export async function reserverCreationPC(code: string): Promise<boolean> {
+  if (!courant) return true;
+  try {
+    await api("POST", `/scan-distant/${courant.jeton}/creation`, { code, ou: "pc" });
+    return true;
+  } catch (e) {
+    if (e instanceof ErreurApi && e.statut === 409) {
+      toast(e.message, "info");
+      return false;
+    }
+    throw e;
+  }
+}
+
+/** Abandonne la création sur le PC (le téléphone pourra la faire). */
+export function libererCreation(code: string): void {
+  if (courant) void api("DELETE", `/scan-distant/${courant.jeton}/creation${requete({ code })}`).catch(() => undefined);
+}

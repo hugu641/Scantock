@@ -63,6 +63,27 @@ pub fn routes() -> Router<Etat> {
             get(info_scan_distant).delete(arreter_scan_distant),
         )
         .route("/scan-distant/{jeton}/code", post(envoyer_scan_distant))
+        .route("/scan-distant/{jeton}/produit", get(produit_distant))
+        .route(
+            "/scan-distant/{jeton}/referentiels",
+            get(referentiels_distants),
+        )
+        .route(
+            "/scan-distant/{jeton}/photos/{fichier}",
+            get(photo_produit_distante),
+        )
+        .route(
+            "/scan-distant/{jeton}/creation",
+            post(reserver_creation_distante).delete(liberer_creation_distante),
+        )
+        .route(
+            "/scan-distant/{jeton}/produits",
+            post(creer_produit_distant),
+        )
+        .route(
+            "/scan-distant/{jeton}/produits/{id}/photo",
+            post(photo_distante),
+        )
         // Session
         .route("/deconnexion", post(deconnexion))
         .route("/moi", get(moi))
@@ -269,6 +290,13 @@ async fn creer_produit(
 ) -> ApiResultat<(StatusCode, Json<Produit>)> {
     let u = auth.exiger(Role::Utilisateur)?;
     let p = etat.base.creer_produit(&d, Some(u)).await?;
+    publier_creation(&etat, &p).await;
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+/// Diffuse la création d'un article et libère les réservations de son code.
+async fn publier_creation(etat: &Etat, p: &Produit) {
+    etat.liberer_code_partout(&p.codes);
     etat.diffuser(Evenement::Produit(p.clone()));
     if p.quantite > 0.0 {
         // Le stock initial apparaît dans l'historique en direct.
@@ -286,7 +314,6 @@ async fn creer_produit(
             }
         }
     }
-    Ok((StatusCode::CREATED, Json(p)))
 }
 
 async fn modifier_produit(
@@ -370,10 +397,15 @@ async fn envoyer_photo(
     corps: Bytes,
 ) -> ApiResultat<Json<Produit>> {
     auth.exiger(Role::Utilisateur)?;
+    Ok(Json(enregistrer_photo(&etat, id, &corps).await?))
+}
+
+/// Enregistre la photo d'un produit (contrôle du format et de la taille).
+async fn enregistrer_photo(etat: &Etat, id: i64, corps: &[u8]) -> ApiResultat<Produit> {
     if corps.len() > TAILLE_MAX_PHOTO {
         return Err(ApiErreur::invalide("Photo trop volumineuse (8 Mo max.)"));
     }
-    let ext = format_image(&corps).ok_or_else(|| {
+    let ext = format_image(corps).ok_or_else(|| {
         ApiErreur::invalide("Format d'image non pris en charge (JPEG, PNG ou WebP)")
     })?;
     // Vérifie que le produit existe avant d'écrire le fichier.
@@ -381,13 +413,13 @@ async fn envoyer_photo(
     let dossier = etat.dossier_photos();
     tokio::fs::create_dir_all(&dossier).await?;
     let nom = format!("{id}-{:08x}.{ext}", rand::random::<u32>());
-    tokio::fs::write(dossier.join(&nom), &corps).await?;
+    tokio::fs::write(dossier.join(&nom), corps).await?;
     if let Some(ancienne) = etat.base.definir_photo(id, Some(&nom)).await? {
         let _ = tokio::fs::remove_file(dossier.join(ancienne)).await;
     }
     let p = etat.base.produit(id).await?;
     etat.diffuser(Evenement::Produit(p.clone()));
-    Ok(Json(p))
+    Ok(p)
 }
 
 async fn supprimer_photo(
@@ -409,6 +441,20 @@ async fn photo(
     _auth: Auth,
     PathFr(fichier): PathFr<String>,
 ) -> ApiResultat<Response> {
+    servir_photo(&etat, &fichier).await
+}
+
+/// Photo d'un article vue depuis le téléphone appairé.
+async fn photo_produit_distante(
+    State(etat): State<Etat>,
+    PathFr((jeton, fichier)): PathFr<(String, String)>,
+) -> ApiResultat<Response> {
+    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    servir_photo(&etat, &fichier).await
+}
+
+/// Lit une photo du dossier des photos (nom de fichier strictement contrôlé).
+async fn servir_photo(etat: &Etat, fichier: &str) -> ApiResultat<Response> {
     // Nom de fichier strict : aucune traversée de répertoire possible.
     if fichier.is_empty()
         || fichier.len() > 64
@@ -419,10 +465,10 @@ async fn photo(
     {
         return Err(ApiErreur::introuvable("Photo introuvable"));
     }
-    let octets = tokio::fs::read(etat.dossier_photos().join(&fichier))
+    let octets = tokio::fs::read(etat.dossier_photos().join(fichier))
         .await
         .map_err(|_| ApiErreur::introuvable("Photo introuvable"))?;
-    let mime = mime_guess::from_path(&fichier).first_or_octet_stream();
+    let mime = mime_guess::from_path(fichier).first_or_octet_stream();
     Ok((
         [
             (header::CONTENT_TYPE, mime.to_string()),
@@ -824,7 +870,7 @@ async fn restauration(
 
 /// Le PC demande un lien d'appairage à afficher en QR code pour le téléphone.
 async fn creer_scan_distant(State(etat): State<Etat>, Auth(u): Auth) -> ApiResultat<Json<Value>> {
-    let (jeton, session) = etat.creer_appairage(&u.nom)?;
+    let (jeton, session) = etat.creer_appairage(&u)?;
     let urls: Vec<String> = etat
         .connexion
         .adresses
@@ -859,6 +905,7 @@ async fn info_scan_distant(
     Ok(Json(json!({
         "utilisateur": a.utilisateur,
         "nom_entreprise": reglages.get("nom_entreprise"),
+        "peut_creer": a.peut_creer,
     })))
 }
 
@@ -872,7 +919,7 @@ async fn envoyer_scan_distant(
     State(etat): State<Etat>,
     PathFr(jeton): PathFr<String>,
     JsonFr(c): JsonFr<CodeDistant>,
-) -> ApiResultat<StatusCode> {
+) -> ApiResultat<Json<Value>> {
     let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
     let code = scantock_core::base::nettoyer_code(&c.code);
     if code.is_empty() || code.chars().count() > 200 {
@@ -880,9 +927,137 @@ async fn envoyer_scan_distant(
     }
     etat.diffuser(Evenement::ScanDistant {
         session: a.session,
-        code,
+        code: code.clone(),
+    });
+    // Le téléphone affiche directement l'article (ou propose de le créer).
+    let produit = etat.base.produit_par_code(&code).await?;
+    let creation = etat.creation_en_cours(&jeton, &code);
+    Ok(Json(
+        json!({ "code": code, "produit": produit, "creation": creation }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ParamCode {
+    code: String,
+}
+
+/// État d'un code pour le téléphone : article (s'il existe) et création en cours.
+async fn produit_distant(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+    QueryFr(q): QueryFr<ParamCode>,
+) -> ApiResultat<Json<Value>> {
+    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let produit = etat.base.produit_par_code(&q.code).await?;
+    let creation = etat.creation_en_cours(&jeton, &q.code);
+    Ok(Json(
+        json!({ "code": q.code, "produit": produit, "creation": creation }),
+    ))
+}
+
+/// Listes nécessaires au formulaire de création sur le téléphone.
+async fn referentiels_distants(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+) -> ApiResultat<Json<Value>> {
+    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let reglages = etat.base.reglages().await?;
+    Ok(Json(json!({
+        "categories": etat.base.categories().await?,
+        "emplacements": etat.base.emplacements().await?,
+        "unites": reglages.get("unites"),
+    })))
+}
+
+#[derive(Deserialize)]
+struct Reservation {
+    code: String,
+    /// « telephone » ou « pc ».
+    ou: String,
+}
+
+/// Réserve la création d'un article inconnu (téléphone ou PC, jamais les deux).
+async fn reserver_creation_distante(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+    JsonFr(r): JsonFr<Reservation>,
+) -> ApiResultat<StatusCode> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    if r.ou != "telephone" && r.ou != "pc" {
+        return Err(ApiErreur::invalide("Appareil inconnu"));
+    }
+    if r.ou == "telephone" && !a.peut_creer {
+        return Err(Erreur::Interdit.into());
+    }
+    if etat.base.produit_par_code(&r.code).await?.is_some() {
+        return Err(ApiErreur::new(
+            StatusCode::CONFLICT,
+            "deja_cree",
+            "Cet article vient d'être créé",
+        ));
+    }
+    etat.reserver_creation(&jeton, &r.code, &r.ou)?;
+    etat.diffuser(Evenement::CreationDistante {
+        session: a.session,
+        code: r.code,
+        ou: Some(r.ou),
     });
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Abandon de la création (« Non », « Annuler »).
+async fn liberer_creation_distante(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+    QueryFr(q): QueryFr<ParamCode>,
+) -> ApiResultat<StatusCode> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    etat.liberer_creation(&jeton, &q.code);
+    etat.diffuser(Evenement::CreationDistante {
+        session: a.session,
+        code: q.code,
+        ou: None,
+    });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Création d'un article depuis le téléphone (au nom de l'utilisateur du PC).
+async fn creer_produit_distant(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+    JsonFr(d): JsonFr<DonneesProduit>,
+) -> ApiResultat<(StatusCode, Json<Produit>)> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    if !a.peut_creer {
+        return Err(Erreur::Interdit.into());
+    }
+    if let Some(code) = d.code.as_deref() {
+        if etat.creation_en_cours(&jeton, code).as_deref() == Some("pc") {
+            return Err(ApiErreur::new(
+                StatusCode::CONFLICT,
+                "creation_pc",
+                "Création déjà en cours sur le PC",
+            ));
+        }
+    }
+    let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    let p = etat.base.creer_produit(&d, Some(&auteur)).await?;
+    publier_creation(&etat, &p).await;
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+/// Photo prise par le téléphone pour un article qu'il vient de créer.
+async fn photo_distante(
+    State(etat): State<Etat>,
+    PathFr((jeton, id)): PathFr<(String, i64)>,
+    corps: Bytes,
+) -> ApiResultat<Json<Produit>> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    if !a.peut_creer {
+        return Err(Erreur::Interdit.into());
+    }
+    Ok(Json(enregistrer_photo(&etat, id, &corps).await?))
 }
 
 /// Le PC met fin à l'appairage.

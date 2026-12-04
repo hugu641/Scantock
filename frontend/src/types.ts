@@ -140,4 +140,5 @@ export type Evenement =
   | { type: "recharger" }
   | { type: "clients"; data: { nombre: number } }
   | { type: "telephone_connecte"; data: { session: string } }
-  | { type: "scan_distant"; data: { session: string; code: string } };
+  | { type: "scan_distant"; data: { session: string; code: string } }
+  | { type: "creation_distante"; data: { session: string; code: string; ou: "telephone" | "pc" | null } };
