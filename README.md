@@ -107,6 +107,16 @@ Le script télécharge la dernière version, installe Scantock comme **service s
 
 > Le script installe la dernière version publiée dans les [Releases](https://github.com/hugu641/Scantock/releases). Tant qu'aucune version n'est publiée, utilisez Docker.
 
+**Le serveur sert aussi de poste de scan (mode borne)** : sur un PC Linux avec écran et bureau léger (ex. Debian + XFCE), ajoutez `--borne` :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hugu641/Scantock/main/scripts/installer-linux.sh | sudo bash -s -- --borne
+```
+
+Au démarrage du PC, la session s'ouvre toute seule et Scantock s'affiche **en plein écran** (navigateur en mode kiosque, écran toujours allumé) : il n'y a plus qu'à scanner avec la douchette USB, la webcam ou un téléphone relié. *Alt+F4* pour sortir du plein écran. Le serveur reste un service indépendant : fermer l'écran n'interrompt jamais les autres appareils. Sans `--borne`, un raccourci « Scantock » est simplement ajouté au menu.
+
+> Pour un vieux PC (2 Go de RAM ou moins), préférez Debian avec le bureau XFCE ou LXQt plutôt qu'Ubuntu Desktop.
+
 **Avec Docker** :
 
 ```bash
