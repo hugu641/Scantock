@@ -1612,10 +1612,69 @@ a.ligne-mouvement:hover {
   overflow: hidden;
 }
 
-.scan-video > div,
-.scan-video video {
-  max-width: 100%;
-  max-height: 100%;
+.scan-video {
+  position: relative;
+}
+
+.scan-flux {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Cadre de visée (indicatif : toute l'image est analysée). */
+.scan-viseur {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(80vw, 420px);
+  height: min(45vw, 240px);
+  border: 3px solid rgb(255 255 255 / 85%);
+  border-radius: 16px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 35%);
+  pointer-events: none;
+  transition: border-color 0.15s;
+}
+
+.scan-plein-ecran.lu .scan-viseur {
+  border-color: #4ade80;
+}
+
+.scan-controles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.scan-controles:empty {
+  display: none;
+}
+
+.scan-bouton {
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+  border-color: rgb(255 255 255 / 25%);
+}
+
+.scan-bouton.actif {
+  background: #facc15;
+  color: #000;
+}
+
+.scan-zoom-libelle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #fff;
+}
+
+.scan-zoom {
+  width: 140px;
+  min-height: 0;
+  padding: 0;
+  accent-color: #2dd4bf;
 }
 
 .scan-pied {

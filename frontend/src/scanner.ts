@@ -143,30 +143,29 @@ async function scannerNatif(options: OptionsScan): Promise<void> {
   }
 }
 
-/** Scan dans le navigateur (html5-qrcode, chargé à la demande). */
+/** Scan dans le navigateur : caméra haute résolution + détecteur natif ou ZXing. */
 async function scannerNavigateur(options: OptionsScan): Promise<void> {
-  const { Html5Qrcode, Html5QrcodeSupportedFormats: F } = await import("html5-qrcode");
+  const { analyser, cameras, obtenirDetecteur, ouvrirCamera, torche, zoomer } = await import("./lecteur-camera");
   return new Promise<void>((resoudre) => {
-    const idVideo = `video-${Date.now()}`;
-    const zoneVideo = h("div", { id: idVideo, class: "scan-video" });
+    const video = h("video", { class: "scan-flux", playsinline: true, muted: true, autoplay: true });
     const message = h("div", { class: "scan-message" }, t("scan.visez"));
     const compteur = h("div", { class: "scan-compteur" });
+    const controles = h("div", { class: "scan-controles" });
     let nbLus = 0;
     let ferme = false;
-    let derniersCodes = new Map<string, number>();
     let traitement = false;
-    let lecteur: InstanceType<typeof Html5Qrcode> | null = null;
+    let derniersCodes = new Map<string, number>();
+    let camera: Awaited<ReturnType<typeof ouvrirCamera>> | null = null;
+    let arreterAnalyse: (() => void) | null = null;
+    let indexCamera = -1;
 
-    const fermer = async () => {
+    const fermer = () => {
       if (ferme) return;
       ferme = true;
       document.removeEventListener("keydown", surEchap);
-      try {
-        if (lecteur?.isScanning) await lecteur.stop();
-        lecteur?.clear();
-      } catch {
-        /* déjà arrêté */
-      }
+      arreterAnalyse?.();
+      camera?.arreter();
+      clearInterval(purge);
       fond.remove();
       resoudre();
     };
@@ -183,32 +182,31 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
         h("strong", null, options.titre ?? (options.rafale ? t("scan.titre_rafale") : t("scan.titre"))),
         h("button", { class: "btn-icone clair", "aria-label": t("commun.fermer"), on: { click: fermer } }, icone("fermer")),
       ),
-      zoneVideo,
-      h("div", { class: "scan-pied" }, message, compteur, options.rafale ? h("button", { class: "btn btn-primaire", on: { click: fermer } }, t("scan.terminer")) : null),
+      h("div", { class: "scan-video" }, video, h("div", { class: "scan-viseur", "aria-hidden": "true" })),
+      h(
+        "div",
+        { class: "scan-pied" },
+        controles,
+        message,
+        compteur,
+        options.rafale ? h("button", { class: "btn btn-primaire", on: { click: fermer } }, t("scan.terminer")) : null,
+      ),
     );
     document.body.appendChild(fond);
     document.addEventListener("keydown", surEchap);
 
-    // Le lecteur exige que son élément soit déjà dans la page.
-    lecteur = new Html5Qrcode(idVideo, {
-      verbose: false,
-      useBarCodeDetectorIfSupported: true,
-      formatsToSupport: [
-        F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.CODE_93,
-        F.CODABAR, F.ITF, F.DATA_MATRIX, F.AZTEC, F.PDF_417,
-      ],
-    });
-
-
     const surLecture = async (texte: string) => {
       if (ferme || traitement) return;
       const code = normaliserCode(texte);
-      // Anti-rebond : le même code n'est pas relu pendant 2 s.
+      if (!code) return;
+      // Anti-rebond : le même code n'est pas relu pendant 1,5 s.
       const maintenant = Date.now();
-      if ((derniersCodes.get(code) ?? 0) > maintenant - 2000) return;
+      if ((derniersCodes.get(code) ?? 0) > maintenant - 1500) return;
       derniersCodes.set(code, maintenant);
       traitement = true;
       bip(true);
+      fond.classList.add("lu");
+      setTimeout(() => fond.classList.remove("lu"), 250);
       try {
         const retour = await options.surCode(code);
         nbLus++;
@@ -217,7 +215,7 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
           message.className = "scan-message ok";
           remplacer(compteur, t("scan.compteur", { n: nbLus }));
         } else {
-          await fermer();
+          fermer();
         }
       } catch (e) {
         bip(false);
@@ -228,28 +226,70 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
       }
     };
 
-    lecteur
-      .start(
-        { facingMode: "environment" },
-        {
-          fps: 12,
-          // Zone d'analyse large : convient aux QR codes comme aux codes-barres 1D.
-          qrbox: (l: number, ht: number) => ({
-            width: Math.max(50, Math.floor(l * 0.92)),
-            height: Math.max(50, Math.floor(ht * 0.85)),
-          }),
-          aspectRatio: window.innerHeight > window.innerWidth ? 1.333 : 1.777,
-        },
-        (texte: string) => void surLecture(texte),
-        () => undefined,
-      )
-      .catch((e: unknown) => {
+    /** Boutons selon ce que permet la caméra : lampe, zoom, changement de caméra. */
+    const majControles = async () => {
+      if (!camera) return;
+      const c = camera.capacites;
+      const elements: HTMLElement[] = [];
+      if (c.torch) {
+        let allumee = false;
+        const b = h("button", { class: "btn btn-petit scan-bouton", type: "button" }, "🔦 ", t("scan.lampe"));
+        b.addEventListener("click", () => {
+          allumee = !allumee;
+          b.classList.toggle("actif", allumee);
+          if (camera) void torche(camera, allumee).catch(() => undefined);
+        });
+        elements.push(b);
+      }
+      if (c.zoom && c.zoom.max > c.zoom.min) {
+        const curseur = h("input", {
+          type: "range",
+          class: "scan-zoom",
+          "aria-label": t("scan.zoom"),
+          min: String(c.zoom.min),
+          max: String(Math.min(c.zoom.max, c.zoom.min + 4)),
+          step: String(c.zoom.step || 0.1),
+          props: { value: String(c.zoom.min) },
+        });
+        curseur.addEventListener("input", () => {
+          if (camera) void zoomer(camera, Number(curseur.value)).catch(() => undefined);
+        });
+        elements.push(h("label", { class: "scan-zoom-libelle" }, "🔍", curseur));
+      }
+      const liste = await cameras().catch(() => [] as MediaDeviceInfo[]);
+      if (liste.length > 1) {
+        const b = h("button", { class: "btn btn-petit scan-bouton", type: "button" }, "🔄 ", t("scan.changer_camera"));
+        b.addEventListener("click", () => {
+          indexCamera = (Math.max(0, liste.findIndex((d) => d.deviceId === camera?.piste.getSettings().deviceId)) + 1) % liste.length;
+          void demarrer(liste[indexCamera].deviceId);
+        });
+        elements.push(b);
+      }
+      remplacer(controles, elements);
+    };
+
+    const demarrer = async (deviceId?: string) => {
+      arreterAnalyse?.();
+      camera?.arreter();
+      camera = null;
+      try {
+        const [cam, detecteur] = await Promise.all([ouvrirCamera(video, deviceId), obtenirDetecteur()]);
+        if (ferme) {
+          cam.arreter();
+          return;
+        }
+        camera = cam;
+        arreterAnalyse = analyser(video, detecteur, (c) => void surLecture(c));
+        void majControles();
+      } catch (e) {
         remplacer(message, t("scan.camera_impossible", { detail: String((e as Error)?.message ?? e) }));
         message.className = "scan-message erreur";
-      });
+      }
+    };
+    void demarrer();
+
     // Nettoyage périodique de l'anti-rebond.
     const purge = setInterval(() => {
-      if (ferme) clearInterval(purge);
       derniersCodes = new Map([...derniersCodes].filter(([, d]) => d > Date.now() - 5000));
     }, 5000);
   });

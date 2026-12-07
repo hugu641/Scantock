@@ -102,7 +102,7 @@ export const fr: Record<string, string> = {
   // Scanner
   "scan.titre": "Scanner un code",
   "scan.titre_rafale": "Mode rafale",
-  "scan.visez": "Visez le code-barres ou le QR code",
+  "scan.visez": "Placez le code dans le cadre, à 10–20 cm",
   "scan.terminer": "Terminer",
   "scan.compteur": "{n} lu(s)",
   "scan.https_requis": "La caméra du navigateur nécessite une connexion sécurisée (HTTPS). Ouvrez Scantock via son adresse https:// (port 8443), ou utilisez un scanner USB.",
@@ -132,6 +132,9 @@ export const fr: Record<string, string> = {
   "scan.aide_sortie": "Chaque article scanné est retiré du stock automatiquement.",
   "scan.aide_comptage": "Scannez chaque article autant de fois qu'il y en a, puis validez : les quantités comptées deviennent le stock réel.",
   "scan.qte_par_scan": "Quantité par scan",
+  "scan.lampe": "Lampe",
+  "scan.zoom": "Zoom",
+  "scan.changer_camera": "Caméra",
   "scan.creer_sur_pc": "Créer sur ce PC",
   "scan.inconnu_telephone": "Scanné avec le téléphone : il propose aussi de le créer (avec une photo). Le premier qui commence le crée.",
   "scan.creation_telephone": "Création en cours sur le téléphone…",
