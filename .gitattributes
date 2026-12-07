@@ -8,3 +8,6 @@ Dockerfile text eol=lf
 *.ico binary
 *.icns binary
 *.db binary
+
+# Script Windows : fins de ligne Windows obligatoires
+*.bat text eol=crlf

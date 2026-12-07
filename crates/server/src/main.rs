@@ -54,8 +54,26 @@ struct Arguments {
     url_publique: Vec<String>,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // Une variable SCANTOCK_* vide (ex. Docker Compose sans valeur dans .env)
+    // est ignorée, comme si elle n'était pas définie. Fait avant de démarrer le
+    // moteur asynchrone : aucun autre thread n'existe encore.
+    let vides: Vec<String> = std::env::vars_os()
+        .filter_map(|(k, v)| {
+            let k = k.into_string().ok()?;
+            (k.starts_with("SCANTOCK_") && v.to_string_lossy().trim().is_empty()).then_some(k)
+        })
+        .collect();
+    for k in vides {
+        std::env::remove_var(k);
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(lancer())
+}
+
+async fn lancer() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

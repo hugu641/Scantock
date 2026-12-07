@@ -1,28 +1,26 @@
 # Serveur Scantock.
-#   docker compose up -d
-# puis ouvrez https://<ip-du-serveur>:8443 (ou http://<ip>:8080).
+#   docker compose up -d --build
+# puis ouvrez http://localhost:8080 (ou https://<ip-du-serveur>:8443 sur les téléphones).
+#
+# Ne modifiez pas ce fichier : il est mis à jour par « git pull ».
+# Vos réglages (adresse du PC pour le QR code…) vont dans le fichier « .env »,
+# à créer à partir de « .env.exemple ». Git ne touche jamais à « .env ».
 
 services:
   scantock:
     build: .
     image: scantock:local
-    # Pour utiliser l'image publiée au lieu de compiler, remplacez les deux lignes
-    # ci-dessus par :  image: ghcr.io/hugu641/scantock:latest
     container_name: scantock
     restart: unless-stopped
     ports:
-      - "8080:8080" # HTTP
-      - "8443:8443" # HTTPS (nécessaire pour la caméra des navigateurs mobiles)
+      - "${SCANTOCK_PORT_HTTP:-8080}:8080" # HTTP
+      - "${SCANTOCK_PORT_HTTPS:-8443}:8443" # HTTPS (caméra des navigateurs mobiles)
     volumes:
-      - ./data:/data # base SQLite, photos, certificat
+      - ./data:/data # base SQLite, photos, certificat : à sauvegarder
     environment:
-      TZ: Europe/Paris
-      # Adresse affichée dans le QR de connexion (l'IP du conteneur n'est pas
-      # celle de la machine). Remplacez par l'IP de votre serveur :
-      # SCANTOCK_URL_PUBLIQUE: https://192.168.1.10:8443
-      # Certificat personnalisé (à placer dans ./data) :
-      # SCANTOCK_TLS_CERT: /data/cert.pem
-      # SCANTOCK_TLS_KEY: /data/key.pem
-    # Pour la découverte automatique (mDNS) par l'application, utilisez le réseau
-    # de l'hôte à la place de « ports » :
-    # network_mode: host
+      TZ: ${TZ:-Europe/Paris}
+      # Adresse affichée dans le QR de connexion (définie dans .env).
+      SCANTOCK_URL_PUBLIQUE: ${SCANTOCK_URL_PUBLIQUE:-}
+      # Certificat personnalisé, s'il est défini dans .env (fichiers placés dans ./data).
+      SCANTOCK_TLS_CERT: ${SCANTOCK_TLS_CERT:-}
+      SCANTOCK_TLS_KEY: ${SCANTOCK_TLS_KEY:-}

@@ -131,8 +131,17 @@ cd Scantock
 docker compose up -d
 ```
 
-Puis ouvrez `https://<ip-du-serveur>:8443` (ou `http://<ip-du-serveur>:8080`). Les données sont dans `./data`.
-Pour que le QR de connexion affiche la bonne adresse, décommentez `SCANTOCK_URL_PUBLIQUE` dans `docker-compose.yml`.
+Puis ouvrez `http://localhost:8080` sur ce PC, ou `https://<ip-du-serveur>:8443` sur les téléphones. Les données sont dans `./data`.
+
+**Réglages** : ne modifiez pas `docker-compose.yml` (il est mis à jour par Git). Copiez `.env.exemple` en `.env` et indiquez-y l'adresse du PC pour le QR code des téléphones (`SCANTOCK_URL_PUBLIQUE=https://192.168.1.10:8443`). Git ne touche jamais au fichier `.env`.
+
+**Mise à jour** : sous Windows, double-cliquez sur `mettre-a-jour.bat`. Ailleurs :
+
+```bash
+git pull && docker compose up -d --build
+```
+
+Vos données (`data/`) et vos réglages (`.env`) sont conservés.
 Une image prête à l'emploi est aussi publiée sur `ghcr.io/hugu641/scantock` (amd64 et arm64).
 
 **Avec le binaire** : téléchargez `scantock-server-…-linux-x86_64.tar.gz` (ou `arm64` pour Raspberry Pi 4/5) dans les Releases, puis :
