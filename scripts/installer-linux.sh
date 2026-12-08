@@ -13,6 +13,8 @@
 #   --purger                    retire le service ET supprime toutes les données
 #   --borne [utilisateur]       ce PC sert aussi de poste de scan : à l'ouverture de
 #                               session, Scantock s'affiche en plein écran (mode borne)
+#   --ecran-seulement           installe uniquement l'écran (raccourci, mode borne), sans
+#                               le serveur (utilisé quand le serveur tourne dans Docker)
 #
 # Si un bureau graphique est présent, un raccourci « Scantock » est ajouté au menu.
 #
@@ -38,6 +40,7 @@ fichier=""
 version="latest"
 action="installer"
 borne=""
+ecran_seulement=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --fichier) fichier="${2:-}"; shift 2 ;;
@@ -51,7 +54,8 @@ while [ $# -gt 0 ]; do
             [ -n "$borne" ] && [ "$borne" != "root" ] \
                 || erreur "précisez l'utilisateur de la session graphique : --borne <utilisateur>"
             id "$borne" >/dev/null 2>&1 || erreur "utilisateur inconnu : $borne" ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        --ecran-seulement) ecran_seulement="oui"; shift ;;
+        -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
         *) erreur "option inconnue : $1" ;;
     esac
 done
@@ -75,6 +79,7 @@ if [ "$action" != "installer" ]; then
     exit 0
 fi
 
+if [ -z "$ecran_seulement" ]; then
 # ------------------------------------------------------------ Téléchargement
 case "$(uname -m)" in
     x86_64|amd64) arch="x86_64" ;;
@@ -174,6 +179,8 @@ if ! systemctl is-active --quiet scantock; then
     erreur "le service ne démarre pas (voir le journal ci-dessus)"
 fi
 
+fi # fin de l'installation du serveur (absente en mode --ecran-seulement)
+
 # ------------------------------------------------------------ Écran (poste de scan)
 # Lanceur : attend le serveur puis ouvre Scantock dans un navigateur, en fenêtre
 # d'application, ou en plein écran avec --kiosque.
@@ -268,6 +275,12 @@ FIN_AUTO
         sed -i "/^\[daemon\]/a AutomaticLoginEnable=true\nAutomaticLogin=$borne" /etc/gdm3/custom.conf
         autologin="oui"
     fi
+fi
+
+if [ -n "$ecran_seulement" ]; then
+    vert "✔ Écran Scantock installé (menu « Scantock », commande scantock-ecran)."
+    [ -n "$borne" ] && echo "  Mode borne activé pour « $borne » : redémarrez le PC pour l'activer."
+    exit 0
 fi
 
 ip="$(hostname -I 2>/dev/null | awk '{print $1}')"

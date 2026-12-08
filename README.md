@@ -95,7 +95,23 @@ Le scan utilise la caméra native du téléphone (rapide, fonctionne sans HTTPS)
 
 Téléchargez l'`AppImage` (à rendre exécutable : `chmod +x Scantock*.AppImage`) ou le paquet `.deb` dans les [Releases](https://github.com/hugu641/Scantock/releases).
 
-### Serveur Linux (Debian, Ubuntu, Raspberry Pi…) — recommandé pour un poste allumé en permanence
+### Serveur Linux relié à GitHub, avec mise à jour automatique (recommandé)
+
+Une seule commande installe Git et Docker, clone ce dépôt dans `/opt/scantock`, lance Scantock (redémarrage automatique à l'allumage du PC) et active la **mise à jour automatique** : chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint), Scantock vérifie s'il existe une nouvelle version sur GitHub, la compile pendant que l'ancienne tourne, sauvegarde les données puis redémarre. Si la compilation échoue, rien ne change.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hugu641/Scantock/main/scripts/installer-linux-git.sh | sudo bash
+```
+
+Avec un écran (Scantock en plein écran au démarrage, bureau léger type XFCE) :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hugu641/Scantock/main/scripts/installer-linux-git.sh | sudo bash -s -- --borne
+```
+
+Journal : `/opt/scantock/maj-auto.log` · Mise à jour immédiate : `sudo /opt/scantock/scripts/linux/mise-a-jour.sh` · Réglages : `/opt/scantock/.env`. Sur un vieux PC, la première compilation peut prendre près d'une heure ; les suivantes sont plus rapides.
+
+### Serveur Linux à partir d'une version publiée (sans compilation)
 
 **En une commande** :
 
