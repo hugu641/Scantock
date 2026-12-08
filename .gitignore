@@ -29,3 +29,9 @@ keystore.properties
 *.log
 .env
 .ca-proxy.crt
+
+# Mise à jour automatique (Windows)
+maj-auto.log
+.version-deployee
+.maj-en-cours
+/sauvegardes/

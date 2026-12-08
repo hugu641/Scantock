@@ -11,3 +11,4 @@ Dockerfile text eol=lf
 
 # Script Windows : fins de ligne Windows obligatoires
 *.bat text eol=crlf
+*.ps1 text eol=crlf
