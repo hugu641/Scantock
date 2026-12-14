@@ -65,6 +65,15 @@ pub struct Appairage {
     /// Créations en cours : code → (« telephone » ou « pc », date de réservation).
     pub creations: HashMap<String, (String, Instant)>,
     pub expire: Instant,
+    /// Nom du poste de scan pour un lien permanent (QR imprimé), sinon `None`.
+    pub poste: Option<String>,
+}
+
+impl Appairage {
+    /// Vrai tant que le lien fonctionne (un poste de scan n'expire jamais).
+    fn valide(&self, maintenant: Instant) -> bool {
+        self.poste.is_some() || self.expire > maintenant
+    }
 }
 
 /// Une adresse de connexion au serveur.
@@ -232,8 +241,8 @@ impl Etat {
             .lock()
             .map_err(|_| Erreur::Interne("verrou empoisonné".into()))?;
         let maintenant = Instant::now();
-        a.retain(|_, x| x.expire > maintenant);
-        if a.len() >= APPAIRAGES_MAX {
+        a.retain(|_, x| x.valide(maintenant));
+        if a.values().filter(|x| x.poste.is_none()).count() >= APPAIRAGES_MAX {
             return Err(Erreur::invalide(
                 "Trop d'appairages en cours, réessayez plus tard",
             ));
@@ -249,6 +258,7 @@ impl Etat {
                 peut_creer: utilisateur.role >= scantock_core::modeles::Role::Utilisateur,
                 creations: HashMap::new(),
                 expire: maintenant + DUREE_APPAIRAGE,
+                poste: None,
             },
         );
         Ok((jeton, session))
@@ -257,7 +267,7 @@ impl Etat {
     /// Appairage valide correspondant à un jeton.
     pub fn appairage(&self, jeton: &str) -> Option<Appairage> {
         let a = self.appairages.lock().ok()?;
-        a.get(jeton).filter(|x| x.expire > Instant::now()).cloned()
+        a.get(jeton).filter(|x| x.valide(Instant::now())).cloned()
     }
 
     /// Réserve la création d'un article inconnu pour le « telephone » ou le « pc ».
@@ -269,7 +279,7 @@ impl Etat {
             .map_err(|_| Erreur::Interne("verrou empoisonné".into()))?;
         let app = a
             .get_mut(jeton)
-            .filter(|x| x.expire > Instant::now())
+            .filter(|x| x.valide(Instant::now()))
             .ok_or_else(|| Erreur::introuvable("Appairage expiré"))?;
         let maintenant = Instant::now();
         app.creations
@@ -315,11 +325,53 @@ impl Etat {
         }
     }
 
-    /// Met fin à un appairage.
+    /// Met fin à un appairage temporaire (un poste de scan se supprime dans les Réglages).
     pub fn supprimer_appairage(&self, jeton: &str) {
         if let Ok(mut a) = self.appairages.lock() {
-            a.remove(jeton);
+            if a.get(jeton).is_some_and(|x| x.poste.is_none()) {
+                a.remove(jeton);
+            }
         }
+    }
+
+    /// Recharge les postes de scan (liens permanents) depuis la base.
+    /// À appeler au démarrage et après chaque changement de poste ou d'utilisateur.
+    pub async fn recharger_postes(&self) -> Result<(), Erreur> {
+        let postes = self.base.postes_scan().await?;
+        let mut a = self
+            .appairages
+            .lock()
+            .map_err(|_| Erreur::Interne("verrou empoisonné".into()))?;
+        let maintenant = Instant::now();
+        // Conserve les créations en cours des postes inchangés.
+        let mut anciens: HashMap<String, Appairage> = HashMap::new();
+        a.retain(|jeton, x| {
+            if x.poste.is_some() {
+                anciens.insert(jeton.clone(), x.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for p in postes {
+            let ancien = anciens.remove(&p.jeton);
+            a.insert(
+                p.jeton.clone(),
+                Appairage {
+                    session: ancien
+                        .as_ref()
+                        .map(|x| x.session.clone())
+                        .unwrap_or_else(|| hex::encode(rand::random::<[u8; 8]>())),
+                    utilisateur: p.utilisateur,
+                    utilisateur_id: p.utilisateur_id,
+                    peut_creer: p.role >= scantock_core::modeles::Role::Utilisateur,
+                    creations: ancien.map(|x| x.creations).unwrap_or_default(),
+                    expire: maintenant,
+                    poste: Some(p.nom),
+                },
+            );
+        }
+        Ok(())
     }
 }
 

@@ -16,6 +16,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - [Installation](#-installation)
 - [Premier lancement](#-premier-lancement)
 - [Importer un stock existant](#-importer-un-stock-existant-excel-google-sheets)
+- [Postes de scan (QR permanent)](#️-postes-de-scan-qr-code-permanent)
 - [Scanner USB](#-scanner-usb)
 - [Configuration du serveur](#-configuration-du-serveur)
 - [Sauvegarde et restauration](#-sauvegarde-et-restauration)
@@ -29,6 +30,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration.
 - 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
 - 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
+- 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*).
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
@@ -248,6 +250,18 @@ Vous corrigez un rôle d'un clic si besoin, l'aperçu se met à jour, puis vous 
 
 > L'assistant fonctionne **entièrement sur votre serveur, sans Internet ni service d'IA externe** : vos données restent chez vous, même sur un vieux PC.
 
+## 🏷️ Postes de scan (QR code permanent)
+
+Pour aller vite sans passer par le PC : *Réglages › Postes de scan*, donnez un nom (« Atelier plaques », « Réserve »…) puis **Imprimer l'affiche**. Collez-la près du stock.
+
+1. Avec l'appareil photo du téléphone (connecté au Wi-Fi), scannez le QR de l'affiche : la page s'ouvre et la caméra démarre.
+2. Scannez l'article, choisissez la quantité, puis **Ajouter** ou **Retirer**.
+3. **Scanner l'article suivant**, et ainsi de suite. Un article inconnu peut être créé directement depuis le téléphone (avec photo).
+
+Le lien ne change jamais (même après un redémarrage ou une mise à jour). Les mouvements sont enregistrés au nom de l'utilisateur choisi pour le poste. **Changer le lien** désactive l'ancien QR (affiche perdue), **Supprimer** le désactive définitivement.
+
+> Le lien contient l'adresse du serveur : réservez-lui une **adresse IP fixe** dans votre box (bail DHCP statique). Toute personne qui possède le lien peut modifier le stock : affichez-le uniquement dans vos locaux.
+
 ## 🔫 Scanner USB
 
 Les scanners de codes-barres USB (ou Bluetooth) se comportent comme un clavier : Scantock détecte la frappe très rapide terminée par *Entrée*, sur n'importe quelle page. Sur la page **Scanner**, le champ de saisie reste en permanence actif.
@@ -318,6 +332,7 @@ Authentification : `POST /connexion` avec `{"utilisateur_id": 1, "pin": "1234"}`
 | `GET` | `/qr/:code.svg`, `/code128/:code.svg` | Images SVG des codes |
 | `GET` | `/tableau-de-bord` | Statistiques |
 | `GET` | `/export.csv`, `/export-mouvements.csv` | Exports CSV |
+| `GET` `POST` | `/postes-scan` | Postes de scan (liens permanents, admin) ; `DELETE /postes-scan/{id}`, `POST /postes-scan/{id}/renouveler` |
 | `POST` | `/import.csv` | Import CSV |
 | `POST` | `/import/fichier?nom=…`, `/import/lien` | Assistant d'import : envoi d'un classeur ou d'un lien, renvoie l'analyse |
 | `POST` | `/import/analyser`, `/import/appliquer` | Assistant d'import : corriger l'analyse, puis importer |

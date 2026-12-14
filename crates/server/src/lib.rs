@@ -262,6 +262,9 @@ pub async fn demarrer(config: Config) -> Result<Serveur> {
     let empreinte = tls.as_ref().map(|t| t.empreinte.clone());
     let info = info_connexion(&config, empreinte.clone());
     let etat = Etat::nouveau(base, config.dossier_donnees.clone(), info.clone());
+    if let Err(e) = etat.recharger_postes().await {
+        tracing::warn!("postes de scan non chargés : {e}");
+    }
     let app = routeur(etat.clone());
 
     let poignee = axum_server::Handle::new();

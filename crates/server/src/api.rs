@@ -7,13 +7,14 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use scantock_core::modeles::*;
+use scantock_core::postes::PosteScan;
 use scantock_core::Erreur;
 
 use crate::auth::{extraire_jeton, Auth, JsonFr};
@@ -129,6 +130,10 @@ pub fn routes() -> Router<Etat> {
             "/utilisateurs/{id}",
             put(modifier_utilisateur).delete(supprimer_utilisateur),
         )
+        // Postes de scan : liens permanents à imprimer en QR code
+        .route("/postes-scan", get(postes_scan).post(creer_poste_scan))
+        .route("/postes-scan/{id}", delete(supprimer_poste_scan))
+        .route("/postes-scan/{id}/renouveler", post(renouveler_poste_scan))
         // Réglages
         .route("/reglages", get(reglages).put(modifier_reglages))
         .route("/alertes/test", post(tester_alertes))
@@ -626,6 +631,7 @@ async fn modifier_utilisateur(
 ) -> ApiResultat<Json<Utilisateur>> {
     auth.exiger(Role::Admin)?;
     let u = etat.base.modifier_utilisateur(id, &d).await?;
+    etat.recharger_postes().await?;
     etat.diffuser(Evenement::Utilisateurs);
     Ok(Json(u))
 }
@@ -642,6 +648,7 @@ async fn supprimer_utilisateur(
         ));
     }
     etat.base.supprimer_utilisateur(id).await?;
+    etat.recharger_postes().await?;
     etat.diffuser(Evenement::Utilisateurs);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -887,6 +894,7 @@ async fn restauration(
         .tempfile_in(&etat.dossier_donnees)?;
     tokio::fs::write(temp.path(), &corps).await?;
     etat.base.restaurer(temp.path()).await?;
+    etat.recharger_postes().await?;
     etat.diffuser(Evenement::Recharger);
     Ok(Json(
         json!({ "message": "Restauration terminée, reconnectez-vous" }),
@@ -914,7 +922,7 @@ fn appairage_expire() -> ApiErreur {
     ApiErreur::new(
         StatusCode::NOT_FOUND,
         "appairage_expire",
-        "Ce lien a expiré. Rescannez le QR code affiché sur le PC.",
+        "Ce lien a expiré ou a été supprimé. Rescannez le QR code affiché sur le PC ou le QR du poste de scan.",
     )
 }
 
@@ -933,6 +941,7 @@ async fn info_scan_distant(
         "utilisateur": a.utilisateur,
         "nom_entreprise": reglages.get("nom_entreprise"),
         "peut_creer": a.peut_creer,
+        "poste": a.poste,
     })))
 }
 
@@ -1116,7 +1125,82 @@ async fn mouvement_distant(
         return Err(Erreur::Interdit.into());
     }
     let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    if auteur.role < Role::Utilisateur {
+        return Err(Erreur::Interdit.into());
+    }
     appliquer_mouvement(&etat, id, &d, &auteur).await
+}
+
+// ------------------------------------------------------- Postes de scan
+
+/// Poste de scan avec ses liens (une URL par adresse du serveur).
+fn poste_json(etat: &Etat, p: &PosteScan) -> Value {
+    let urls: Vec<String> = etat
+        .connexion
+        .adresses
+        .iter()
+        .map(|a| format!("{}/#/telecommande/{}", a.url, p.jeton))
+        .collect();
+    json!({
+        "id": p.id,
+        "nom": p.nom,
+        "utilisateur_id": p.utilisateur_id,
+        "utilisateur": p.utilisateur,
+        "cree_le": p.cree_le,
+        "jeton": p.jeton,
+        "urls": urls,
+    })
+}
+
+async fn postes_scan(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let postes = etat.base.postes_scan().await?;
+    Ok(Json(Value::Array(
+        postes.iter().map(|p| poste_json(&etat, p)).collect(),
+    )))
+}
+
+#[derive(Deserialize)]
+struct NouveauPoste {
+    nom: String,
+    /// Utilisateur au nom duquel les mouvements sont faits (par défaut : soi-même).
+    utilisateur_id: Option<i64>,
+}
+
+async fn creer_poste_scan(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<NouveauPoste>,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    let moi = auth.exiger(Role::Admin)?;
+    let p = etat
+        .base
+        .creer_poste_scan(&d.nom, d.utilisateur_id.unwrap_or(moi.id))
+        .await?;
+    etat.recharger_postes().await?;
+    Ok((StatusCode::CREATED, Json(poste_json(&etat, &p))))
+}
+
+async fn renouveler_poste_scan(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let p = etat.base.renouveler_poste_scan(id).await?;
+    etat.recharger_postes().await?;
+    Ok(Json(poste_json(&etat, &p)))
+}
+
+async fn supprimer_poste_scan(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    auth.exiger(Role::Admin)?;
+    etat.base.supprimer_poste_scan(id).await?;
+    etat.recharger_postes().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ------------------------------------------------------------ Mises à jour

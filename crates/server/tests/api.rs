@@ -938,3 +938,118 @@ async fn assistant_import_excel() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn poste_de_scan_permanent() {
+    let base = Base::en_memoire().await.expect("base");
+    let dossier = std::env::temp_dir().join(format!(
+        "scantock-poste-{}-{}",
+        std::process::id(),
+        rand_suffixe()
+    ));
+    std::fs::create_dir_all(&dossier).expect("dossier");
+    let app = routeur(Etat::nouveau(
+        base.clone(),
+        dossier.clone(),
+        InfoConnexion::default(),
+    ));
+    let j = installer(&app).await;
+
+    // Réservé aux administrateurs ; un nom est obligatoire.
+    let (s, _) = appel(&app, "GET", "/api/v1/postes-scan", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/postes-scan",
+        Some(&j),
+        Some(json!({"nom": "  "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/postes-scan",
+        Some(&j),
+        Some(json!({"nom": "Atelier plaques"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let id = v["id"].as_i64().expect("id");
+    let jeton = v["jeton"].as_str().expect("jeton").to_string();
+    let url = format!("/api/v1/scan-distant/{jeton}");
+
+    // Le téléphone ouvre le lien permanent et retire du stock, sans PC ni connexion.
+    let (s, v) = appel(&app, "GET", &url, None, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["poste"], "Atelier plaques");
+    assert_eq!(v["peut_creer"], true);
+    let (_, p) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        Some(&j),
+        Some(json!({"code": "PLAQUE-10", "nom": "Plaque 10 mm", "quantite": 20})),
+    )
+    .await;
+    let pid = p["id"].as_i64().expect("id produit");
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &format!("{url}/produits/{pid}/mouvements"),
+        None,
+        Some(json!({"type": "sortie", "quantite": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["produit"]["quantite"], 17.0);
+
+    // Le PC ne peut pas « arrêter » un poste permanent par l'appel d'appairage.
+    let (s, _) = appel(&app, "DELETE", &url, Some(&j), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(&app, "GET", &url, None, None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Le lien survit au redémarrage du serveur.
+    let etat = Etat::nouveau(base.clone(), dossier.clone(), InfoConnexion::default());
+    etat.recharger_postes().await.expect("postes");
+    let app2 = routeur(etat);
+    let (s, _) = appel(&app2, "GET", &url, None, None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Nouveau lien : l'ancien QR ne fonctionne plus.
+    let (s, v) = appel(
+        &app2,
+        "POST",
+        &format!("/api/v1/postes-scan/{id}/renouveler"),
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = appel(&app2, "GET", &url, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let nouveau = format!(
+        "/api/v1/scan-distant/{}",
+        v["jeton"].as_str().expect("jeton")
+    );
+    let (s, _) = appel(&app2, "GET", &nouveau, None, None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Suppression : le QR est désactivé.
+    let (s, _) = appel(
+        &app2,
+        "DELETE",
+        &format!("/api/v1/postes-scan/{id}"),
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = appel(&app2, "GET", &nouveau, None, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, v) = appel(&app2, "GET", "/api/v1/postes-scan", Some(&j), None).await;
+    assert_eq!(v, json!([]));
+}

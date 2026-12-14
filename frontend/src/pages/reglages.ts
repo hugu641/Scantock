@@ -1,7 +1,7 @@
 // Réglages : entreprise, apparence, unités, catégories, emplacements, connexion des
 // appareils, import / export, sauvegarde et restauration.
 
-import { api, apiFichier, chargerImage, empreinteEpinglee, requete, telechargerBlob, urlApi, urlServeur } from "../api";
+import { api, apiFichier, chargerImage, empreinteEpinglee, requete, telechargerBlob, urlApi, urlImage, urlServeur } from "../api";
 import { fenetre, champ, confirmer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
 import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
 import { dateHeure, t } from "../i18n";
@@ -9,7 +9,7 @@ import type { Parametres } from "../main";
 import { allerA } from "../navigation";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
-import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut } from "../types";
+import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut, Utilisateur } from "../types";
 
 /** Télécharge un fichier de l'API (export, sauvegarde). */
 export async function telechargerFichier(bouton: HTMLButtonElement | null, chemin: string, nom: string): Promise<void> {
@@ -367,6 +367,152 @@ function sectionConnexion(): HTMLElement {
 
 // -------------------------------------------------------- Import / export
 
+// --------------------------------------------------------- Postes de scan
+
+interface PosteScan {
+  id: number;
+  nom: string;
+  utilisateur_id: number;
+  utilisateur: string;
+  jeton: string;
+  urls: string[];
+}
+
+/** Lien d'un poste (première adresse du serveur, sinon l'adresse de cette page). */
+function lienPoste(p: PosteScan): string {
+  return p.urls[0] ?? `${window.location.origin}/#/telecommande/${p.jeton}`;
+}
+
+/** Imprime une affiche A4 : grand QR code + consignes. */
+async function imprimerPoste(p: PosteScan): Promise<void> {
+  const lien = lienPoste(p);
+  const img = h("img", { class: "qr-affiche", alt: "" });
+  img.src = await urlImage(`/qr.svg${requete({ texte: lien, taille: 1000 })}`);
+  await new Promise((r) => {
+    if (img.complete) r(null);
+    img.onload = r;
+    img.onerror = r;
+  });
+  document.getElementById("zone-impression")?.remove();
+  const zone = h(
+    "div",
+    { id: "zone-impression", class: "affiche-poste" },
+    h("div", { class: "affiche-entreprise" }, etat.reglages.nom_entreprise || "Scantock"),
+    h("h1", null, p.nom),
+    img,
+    h("p", { class: "affiche-consigne" }, t("postes.affiche_consigne")),
+    h("ol", null, h("li", null, t("postes.affiche_etape1")), h("li", null, t("postes.affiche_etape2")), h("li", null, t("postes.affiche_etape3"))),
+    h("p", { class: "affiche-lien" }, lien),
+  );
+  document.body.appendChild(zone);
+  document.body.classList.add("impression");
+  const nettoyer = () => {
+    document.body.classList.remove("impression");
+    zone.remove();
+    window.removeEventListener("afterprint", nettoyer);
+  };
+  window.addEventListener("afterprint", nettoyer);
+  window.print();
+  setTimeout(nettoyer, 60000);
+}
+
+function sectionPostesScan(): HTMLElement {
+  const liste_ = h("div", { class: "liste-postes" }, t("commun.chargement"));
+  const nom = h("input", { type: "text", maxlength: "80", placeholder: t("postes.nom_exemple"), autocomplete: "off" });
+  const auteur = h("select", { "aria-label": t("postes.utilisateur") });
+  const creer = h("button", { class: "btn btn-primaire", type: "submit" }, icone("plus"), t("postes.creer"));
+
+  const carte = (p: PosteScan): HTMLElement => {
+    const lien = lienPoste(p);
+    const imprimer = h("button", { class: "btn btn-primaire" }, icone("imprimer"), t("postes.imprimer"));
+    imprimer.addEventListener("click", () => void occupe(imprimer, () => imprimerPoste(p)));
+    const copier = h("button", { class: "btn" }, t("postes.copier"));
+    copier.addEventListener("click", () =>
+      void occupe(copier, async () => {
+        await navigator.clipboard.writeText(lien);
+        toast(t("postes.copie"), "succes");
+      }),
+    );
+    const renouveler = h("button", { class: "btn" }, t("postes.renouveler"));
+    renouveler.addEventListener("click", () =>
+      void occupe(renouveler, async () => {
+        if (!(await confirmer(t("postes.renouveler_confirmer", { nom: p.nom }), t("postes.renouveler"), true))) return;
+        await api("POST", `/postes-scan/${p.id}/renouveler`);
+        charger();
+      }),
+    );
+    const supprimer = h("button", { class: "btn btn-danger" }, icone("supprimer"), t("commun.supprimer"));
+    supprimer.addEventListener("click", () =>
+      void occupe(supprimer, async () => {
+        if (!(await confirmer(t("postes.supprimer_confirmer", { nom: p.nom }), t("commun.supprimer"), true))) return;
+        await api("DELETE", `/postes-scan/${p.id}`);
+        charger();
+      }),
+    );
+    return h(
+      "div",
+      { class: "poste-scan" },
+      chargerImage(h("img", { class: "qr", alt: t("postes.qr", { nom: p.nom }) }), `/qr.svg${requete({ texte: lien, taille: 240 })}`),
+      h(
+        "div",
+        { class: "poste-infos" },
+        h("strong", null, p.nom),
+        h("div", { class: "discret petit" }, t("postes.au_nom_de", { nom: p.utilisateur })),
+        h("code", { class: "url-poste" }, lien),
+        h("div", { class: "ligne wrap" }, imprimer, copier, renouveler, supprimer),
+      ),
+    );
+  };
+
+  const charger = () => {
+    api<PosteScan[]>("GET", "/postes-scan")
+      .then((postes) => remplacer(liste_, postes.length ? postes.map(carte) : h("p", { class: "discret" }, t("postes.aucun"))))
+      .catch((e) => remplacer(liste_, String(e?.message ?? e)));
+  };
+  api<Utilisateur[]>("GET", "/utilisateurs")
+    .then((us) => {
+      remplacer(
+        auteur,
+        us
+          .filter((u) => u.role !== "lecture")
+          .map((u) => {
+            const o = h("option", { value: String(u.id) }, u.nom);
+            if (u.id === etat.utilisateur?.id) o.selected = true;
+            return o;
+          }),
+      );
+    })
+    .catch(toastErreur);
+  charger();
+
+  return section(
+    t("postes.titre"),
+    "qr",
+    h("p", { class: "discret petit" }, t("postes.intro")),
+    liste_,
+    h(
+      "form",
+      {
+        class: "formulaire-poste",
+        on: {
+          submit: (e) => {
+            e.preventDefault();
+            void occupe(creer, async () => {
+              await api("POST", "/postes-scan", { nom: nom.value, utilisateur_id: Number(auteur.value) || null });
+              nom.value = "";
+              charger();
+            });
+          },
+        },
+      },
+      h("div", { class: "grille-2" }, champ(t("postes.nom"), nom), champ(t("postes.utilisateur"), auteur, t("postes.utilisateur_aide"))),
+      h("div", { class: "actions gauche" }, creer),
+    ),
+    h("p", { class: "discret petit" }, t("postes.ip_fixe")),
+  );
+}
+
+
 function sectionEchanges(): HTMLElement {
   const exportProduits = h("button", { class: "btn" }, icone("telecharger"), t("reglages.export_produits"));
   exportProduits.addEventListener("click", () => void telechargerFichier(exportProduits, "/export.csv", "scantock-produits.csv"));
@@ -615,6 +761,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         peut("admin") ? sectionAlertes() : null,
         sectionApparence(),
         sectionConnexion(),
+        peut("admin") ? sectionPostesScan() : null,
         sectionReferentiel<Categorie>("categories"),
         sectionReferentiel<Emplacement>("emplacements"),
         sectionUnites(),

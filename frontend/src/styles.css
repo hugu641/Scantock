@@ -2445,3 +2445,24 @@ pre.exemple {
 .badge-import.nouveau { background: color-mix(in srgb, var(--primaire) 18%, transparent); }
 .badge-import.existant { background: color-mix(in srgb, currentColor 10%, transparent); }
 @media (max-width: 600px) { .ligne-colonne { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- Postes de scan */
+.liste-postes { display: flex; flex-direction: column; gap: .75rem; margin-bottom: 1rem; }
+.poste-scan { display: flex; gap: 1rem; align-items: flex-start; padding: .75rem; border: 1px solid var(--bordure); border-radius: 12px; }
+.poste-scan .qr { width: 120px; height: 120px; flex: none; background: #fff; border-radius: 8px; }
+.poste-infos { display: flex; flex-direction: column; gap: .35rem; min-width: 0; flex: 1; }
+.url-poste { font-size: .75rem; word-break: break-all; opacity: .75; }
+@media (max-width: 600px) { .poste-scan { flex-direction: column; align-items: center; text-align: center; } .poste-infos .ligne { justify-content: center; } }
+#zone-impression.affiche-poste { display: none; }
+@media print {
+  body.impression #zone-impression.affiche-poste {
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+    color: #000; font-family: system-ui, sans-serif; padding: 10mm;
+  }
+  .affiche-poste .affiche-entreprise { font-size: 16pt; }
+  .affiche-poste h1 { font-size: 36pt; margin: 4mm 0 8mm; }
+  .affiche-poste .qr-affiche { width: 150mm; height: 150mm; }
+  .affiche-poste .affiche-consigne { font-size: 15pt; font-weight: 600; margin: 8mm 0 4mm; }
+  .affiche-poste ol { text-align: left; font-size: 14pt; line-height: 1.6; }
+  .affiche-poste .affiche-lien { font-size: 8pt; margin-top: 6mm; word-break: break-all; color: #555; }
+}

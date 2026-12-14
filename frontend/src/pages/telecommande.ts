@@ -16,6 +16,8 @@ interface InfoAppairage {
   utilisateur: string;
   nom_entreprise: string | null;
   peut_creer: boolean;
+  /** Nom du poste de scan (lien permanent, sans PC), sinon null. */
+  poste: string | null;
 }
 
 interface EtatCode {
@@ -29,7 +31,7 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   const chemin = `/scan-distant/${encodeURIComponent(jeton)}`;
   const zone = h("div", { class: "carte carte-etroite telecommande" });
   const resultat = h("div", { class: "resultat-telephone", "aria-live": "polite" });
-  let info: InfoAppairage = { utilisateur: "", nom_entreprise: null, peut_creer: false };
+  let info: InfoAppairage = { utilisateur: "", nom_entreprise: null, peut_creer: false, poste: null };
   /** Vrai : on choisit Ajouter / Retirer sur le téléphone ; faux : le PC applique son action. */
   let choixTelephone = true;
   try {
@@ -102,8 +104,14 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
       ),
       message ? h("p", { class: "message-envoi" }, "✓ ", message) : null,
       avecActions ? actionsStock(p) : null,
+      message && cameraDisponible()
+        ? h("button", { class: "btn btn-primaire btn-large", on: { click: () => ouvrirCamera() } }, icone("camera"), t("telecommande.scanner_suivant"))
+        : null,
     );
   };
+
+  /** Ouvre la caméra ; chaque code lu est envoyé. */
+  const ouvrirCamera = () => void scannerCamera({ titre: info.poste ?? t("telecommande.titre"), surCode: (c) => envoyer(c) }).catch(toastErreur);
 
   /** Quantité + boutons Ajouter / Retirer, appliqués directement depuis le téléphone. */
   const actionsStock = (p: Produit): HTMLElement => {
@@ -194,7 +202,7 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
         "div",
         { class: "boutons-pile" },
         info.peut_creer ? oui : null,
-        surPC,
+        info.poste ? null : surPC,
         h("button", { class: "btn", on: { click: () => remplacer(resultat) } }, t("telecommande.non")),
       ),
     );
@@ -449,23 +457,27 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
     const camera = cameraDisponible();
     remplacer(
       zone,
-      h("div", { class: "entete-telephone" }, h("span", { class: "logo-defaut" }, icone("scanner")), h("div", null, h("strong", null, info.nom_entreprise || "Scantock"), h("div", { class: "petit discret" }, t("telecommande.relie", { nom: info.utilisateur })))),
+      h(
+        "div",
+        { class: "entete-telephone" },
+        h("span", { class: "logo-defaut" }, icone("scanner")),
+        h(
+          "div",
+          null,
+          h("strong", null, info.poste ?? (info.nom_entreprise || "Scantock")),
+          h("div", { class: "petit discret" }, info.poste ? t("telecommande.poste", { entreprise: info.nom_entreprise || "Scantock", nom: info.utilisateur }) : t("telecommande.relie", { nom: info.utilisateur })),
+        ),
+      ),
       camera
         ? h(
             "button",
-            {
-              class: "btn btn-primaire btn-geant",
-              on: {
-                click: () =>
-                  void scannerCamera({ titre: t("telecommande.titre"), surCode: (c) => envoyer(c) }).catch(toastErreur),
-              },
-            },
+            { class: "btn btn-primaire btn-geant", on: { click: ouvrirCamera } },
             icone("camera"),
             t("telecommande.scanner"),
           )
         : h("p", { class: "avertissement" }, t("scan.https_requis")),
       h("button", { class: "btn btn-large", on: { click: saisieManuelle } }, icone("modifier"), t("telecommande.saisie_manuelle")),
-      info.peut_creer ? caseChoix() : null,
+      info.peut_creer && !info.poste ? caseChoix() : null,
       resultat,
     );
   };
@@ -474,7 +486,11 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   api<InfoAppairage>("GET", chemin)
     .then((i) => {
       info = i;
+      // Poste de scan : pas de PC, on choisit toujours l'action sur le téléphone,
+      // et la caméra s'ouvre tout de suite (QR scanné → article scanné).
+      if (info.poste) choixTelephone = true;
       afficherAccueil();
+      if (info.poste && info.peut_creer && cameraDisponible()) ouvrirCamera();
     })
     .catch(erreurFatale);
 }
