@@ -1,15 +1,14 @@
 // Suggestions pour le développeur : idées d'ajouts, améliorations, problèmes.
 //
 // Chacun peut proposer une idée depuis le bouton « Idée » de l'en-tête. Elle est
-// enregistrée sur le serveur ; l'administrateur la retrouve dans Réglages et la
-// transmet au développeur par un ticket GitHub pré-rempli (un clic).
+// enregistrée sur le serveur, qui prévient aussitôt le développeur sur son espace
+// ntfy / Discord (variables SCANTOCK_DEV_*). L'administrateur retrouve toutes les
+// suggestions dans Réglages et suit leur avancement.
 
 import { api } from "./api";
 import { champ, confirmer, fenetre, h, icone, liste, occupe, remplacer } from "./dom";
 import { peut } from "./etat";
 import { dateHeure, t } from "./i18n";
-import { estMobileTauri, estTauri, ouvrirExterne } from "./plateforme";
-import type { Statut } from "./types";
 
 export type Genre = "idee" | "amelioration" | "probleme";
 export type StatutSuggestion = "nouvelle" | "envoyee" | "faite" | "refusee";
@@ -28,34 +27,6 @@ export interface Suggestion {
 const GENRES: Genre[] = ["idee", "amelioration", "probleme"];
 const STATUTS: StatutSuggestion[] = ["nouvelle", "envoyee", "faite", "refusee"];
 const EMOJI: Record<Genre, string> = { idee: "💡", amelioration: "✨", probleme: "🐞" };
-
-let statutPromis: Promise<Statut> | null = null;
-const statut = () => (statutPromis ??= api<Statut>("GET", "/statut").catch((e) => ((statutPromis = null), Promise.reject(e))));
-
-/** Lien vers un nouveau ticket GitHub pré-rempli (le développeur le reçoit directement). */
-export async function lienGithub(s: Pick<Suggestion, "genre" | "titre" | "description">): Promise<string> {
-  const st = await statut().catch(() => null);
-  const depot = st?.depot || "hugu641/Scantock";
-  const plateforme = estMobileTauri ? "Android" : estTauri ? t("suggestion.plateforme_pc") : t("suggestion.plateforme_web");
-  const version = st ? `${st.version}${st.commit ? ` (${st.commit.slice(0, 7)})` : ""}` : "?";
-  const description = s.description.length > 4000 ? `${s.description.slice(0, 4000)}…` : s.description;
-  const corps = [
-    `**${t("suggestion.type")}** : ${EMOJI[s.genre]} ${t(`suggestion.genre_${s.genre}`)}`,
-    "",
-    description || "_—_",
-    "",
-    "---",
-    t("suggestion.signature", { version, plateforme }),
-  ].join("\n");
-  const titre = `[${t(`suggestion.genre_${s.genre}`)}] ${s.titre}`;
-  const p = new URLSearchParams({ title: titre, body: corps });
-  return `https://github.com/${depot}/issues/new?${p.toString()}`;
-}
-
-/** Ouvre le ticket GitHub pré-rempli dans le navigateur. */
-export async function envoyerAuDeveloppeur(s: Pick<Suggestion, "genre" | "titre" | "description">): Promise<void> {
-  await ouvrirExterne(await lienGithub(s));
-}
 
 /** Formulaire « Proposer une idée ». */
 export function ouvrirSuggestion(): void {
@@ -79,19 +50,11 @@ export function ouvrirSuggestion(): void {
   formulaire.addEventListener("submit", (e) => {
     e.preventDefault();
     void occupe(envoyer, async () => {
-      const s = await api<Suggestion>("POST", "/suggestions", {
+      await api<Suggestion>("POST", "/suggestions", {
         genre: genre.value,
         titre: titre.value,
         description: description.value,
       });
-      // Remerciement, avec l'envoi direct sur GitHub pour qui a un compte.
-      const github = h("button", { class: "btn", type: "button" }, icone("envoyer"), t("suggestion.github"));
-      github.addEventListener("click", () =>
-        void occupe(github, async () => {
-          await envoyerAuDeveloppeur(s);
-          if (peut("admin")) await api("PUT", `/suggestions/${s.id}`, { statut: "envoyee" });
-        }),
-      );
       remplacer(
         f.corps,
         h(
@@ -102,7 +65,6 @@ export function ouvrirSuggestion(): void {
           h(
             "div",
             { class: "actions" },
-            github,
             h("button", { class: "btn btn-primaire", type: "button", on: { click: f.fermer } }, t("commun.fermer")),
           ),
         ),
@@ -136,17 +98,7 @@ export function sectionSuggestions(): HTMLElement {
           afficher();
         }),
       );
-      const github = h("button", { class: "btn btn-petit", type: "button" }, icone("envoyer"), t("suggestion.transmettre"));
-      github.addEventListener("click", () =>
-        void occupe(github, async () => {
-          await envoyerAuDeveloppeur(s);
-          if (s.statut === "nouvelle") {
-            Object.assign(s, await api<Suggestion>("PUT", `/suggestions/${s.id}`, { statut: "envoyee" }));
-            afficher();
-          }
-        }),
-      );
-      actions.push(choix, github);
+      actions.push(choix);
     }
     const suppr = h("button", { class: "btn-icone", type: "button", "aria-label": t("commun.supprimer"), title: t("commun.supprimer") }, icone("supprimer"));
     suppr.addEventListener("click", () =>
@@ -200,4 +152,3 @@ export function sectionSuggestions(): HTMLElement {
     zone,
   );
 }
-
