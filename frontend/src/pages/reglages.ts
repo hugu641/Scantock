@@ -4,7 +4,7 @@
 import { api, apiFichier, chargerImage, empreinteEpinglee, requete, telechargerBlob, urlApi, urlServeur } from "../api";
 import { fenetre, champ, confirmer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
 import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
-import { t } from "../i18n";
+import { dateHeure, t } from "../i18n";
 import type { Parametres } from "../main";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
@@ -463,6 +463,129 @@ function sectionApplication(): HTMLElement {
   return section(t("reglages.application"), "serveur", zone);
 }
 
+// ---------------------------------------------------------- Mises à jour
+
+interface EtatMaj {
+  version: string;
+  commit: string;
+  depot: string;
+  derniere: { commit: string; message: string; date: string } | null;
+  erreur: string | null;
+  a_jour: boolean | null;
+  demande_en_attente: string | null;
+  dernier_resultat: { date: string; succes: boolean; message: string; version: string } | null;
+}
+
+/** Vérification des mises à jour et lancement depuis la page. */
+function sectionMisesAJour(): HTMLElement {
+  const zone = h("div", { class: "zone-maj" }, t("commun.chargement"));
+  const etatSuivi = h("p", { class: "statut-maj", role: "status" });
+  const verifier = h("button", { class: "btn" }, t("maj.verifier"));
+  const lancer = h("button", { class: "btn btn-primaire" }, t("maj.lancer"));
+  let commitInitial: string | null = null;
+  let suivi: ReturnType<typeof setInterval> | undefined;
+  const court = (c: string) => (c ? c.slice(0, 7) : "");
+
+  const afficher = (e: EtatMaj) => {
+    commitInitial ??= e.commit;
+    const badge =
+      e.a_jour === true
+        ? h("span", { class: "badge-maj ok" }, "✓ ", t("maj.a_jour"))
+        : e.a_jour === false
+          ? h("span", { class: "badge-maj nouveau" }, "⬆ ", t("maj.disponible"))
+          : null;
+    const r = e.dernier_resultat;
+    remplacer(
+      zone,
+      h(
+        "dl",
+        { class: "details" },
+        h("dt", null, t("maj.installee")),
+        h("dd", null, e.commit ? `${e.version} (${court(e.commit)})` : `${e.version} — ${t("maj.code_inconnu")}`),
+        h("dt", null, t("maj.sur_github")),
+        h(
+          "dd",
+          null,
+          e.derniere
+            ? [h("strong", null, court(e.derniere.commit)), " — ", e.derniere.message, h("br"), h("span", { class: "discret petit" }, dateHeure(e.derniere.date))]
+            : h("span", { class: "erreur" }, e.erreur ?? "—"),
+        ),
+        r ? h("dt", null, t("maj.derniere_maj")) : null,
+        r ? h("dd", null, r.succes ? "✓ " : "✗ ", r.message, h("br"), h("span", { class: "discret petit" }, dateHeure(r.date))) : null,
+      ),
+      badge,
+    );
+    lancer.hidden = e.a_jour === true;
+  };
+
+  const charger = async (): Promise<EtatMaj | null> => {
+    try {
+      const e = await api<EtatMaj>("GET", "/mise-a-jour");
+      afficher(e);
+      return e;
+    } catch (err) {
+      remplacer(zone, h("p", { class: "erreur" }, String((err as Error)?.message ?? err)));
+      return null;
+    }
+  };
+
+  /** Suit la mise à jour : le serveur redémarre, puis la page se recharge sur la nouvelle version. */
+  const suivre = (debut: number) => {
+    clearInterval(suivi);
+    suivi = setInterval(async () => {
+      if (!zone.isConnected) return clearInterval(suivi);
+      const ecoule = (Date.now() - debut) / 1000;
+      let e: EtatMaj;
+      try {
+        e = await api<EtatMaj>("GET", "/mise-a-jour");
+      } catch {
+        // Serveur en cours de redémarrage.
+        remplacer(etatSuivi, h("span", { class: "spinner" }), t("maj.redemarrage"));
+        return;
+      }
+      afficher(e);
+      if (commitInitial && e.commit && e.commit !== commitInitial) {
+        clearInterval(suivi);
+        remplacer(etatSuivi, "✓ ", t("maj.terminee"));
+        setTimeout(() => window.location.reload(), 2500);
+        return;
+      }
+      const r = e.dernier_resultat;
+      if (r && new Date(r.date).getTime() > debut - 5000 && !e.demande_en_attente) {
+        // Le programme de mise à jour a répondu (déjà à jour, échec de compilation…).
+        clearInterval(suivi);
+        remplacer(etatSuivi, r.succes ? "✓ " : "✗ ", r.message);
+        return;
+      }
+      if (e.demande_en_attente && ecoule > 180) {
+        clearInterval(suivi);
+        remplacer(etatSuivi, h("span", { class: "erreur" }, t("maj.pas_pris_en_charge")));
+        return;
+      }
+      remplacer(etatSuivi, h("span", { class: "spinner" }), e.demande_en_attente ? t("maj.en_attente") : t("maj.en_cours"));
+    }, 5000);
+  };
+
+  verifier.addEventListener("click", () => void occupe(verifier, async () => void (await charger())));
+  lancer.addEventListener("click", () =>
+    void occupe(lancer, async () => {
+      if (!(await confirmer(t("maj.confirmer"), t("maj.lancer")))) return;
+      await api("POST", "/mise-a-jour");
+      remplacer(etatSuivi, h("span", { class: "spinner" }), t("maj.en_attente"));
+      suivre(Date.now());
+    }),
+  );
+  void charger();
+  return section(
+    t("maj.titre"),
+    "telecharger",
+    zone,
+    h("div", { class: "actions gauche" }, verifier, lancer),
+    etatSuivi,
+    h("p", { class: "discret petit" }, t("maj.aide")),
+  );
+}
+
 // ------------------------------------------------------------- À propos
 
 function sectionAPropos(): HTMLElement {
@@ -495,6 +618,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         sectionUnites(),
         sectionEchanges(),
         peut("admin") ? sectionSauvegarde() : null,
+        peut("admin") && !estTauri ? sectionMisesAJour() : null,
         estTauri ? sectionApplication() : null,
         sectionAPropos(),
       ),

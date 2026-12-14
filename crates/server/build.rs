@@ -37,4 +37,23 @@ fn main() {
         "cargo:rustc-env=SCANTOCK_FRONTEND_DIR={}",
         dossier.display()
     );
+
+    // Version du code (commit Git), pour le bouton « Vérifier les mises à jour ».
+    // Fournie par les scripts de mise à jour (variable SCANTOCK_COMMIT, y compris
+    // dans Docker), sinon lue dans le dépôt Git local s'il existe.
+    println!("cargo:rerun-if-env-changed=SCANTOCK_COMMIT");
+    let commit = std::env::var("SCANTOCK_COMMIT")
+        .ok()
+        .filter(|c| !c.trim().is_empty())
+        .or_else(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&racine)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        })
+        .unwrap_or_default();
+    println!("cargo:rustc-env=SCANTOCK_COMMIT={commit}");
 }

@@ -796,3 +796,43 @@ async fn ajout_et_retrait_depuis_le_telephone() {
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn verification_et_demande_de_mise_a_jour() {
+    // GitHub injoignable dans les tests : l'erreur est renvoyée, pas un échec.
+    std::env::set_var("SCANTOCK_GITHUB_API", "http://127.0.0.1:9");
+    let app = app().await;
+    let j = installer(&app).await;
+    let (_, u) = appel(
+        &app,
+        "POST",
+        "/api/v1/utilisateurs",
+        Some(&j),
+        Some(json!({"nom": "Lucas", "pin": "1111", "role": "utilisateur"})),
+    )
+    .await;
+    let (_, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/connexion",
+        None,
+        Some(json!({"utilisateur_id": u["id"], "pin": "1111"})),
+    )
+    .await;
+    let lucas = v["jeton"].as_str().expect("jeton").to_string();
+    // Réservé aux administrateurs.
+    let (s, _) = appel(&app, "GET", "/api/v1/mise-a-jour", Some(&lucas), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = appel(&app, "POST", "/api/v1/mise-a-jour", Some(&lucas), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+
+    let (s, v) = appel(&app, "GET", "/api/v1/mise-a-jour", Some(&j), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+    assert!(v["erreur"].is_string());
+    assert!(v["demande_en_attente"].is_null());
+    let (s, _) = appel(&app, "POST", "/api/v1/mise-a-jour", Some(&j), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, v) = appel(&app, "GET", "/api/v1/mise-a-jour", Some(&j), None).await;
+    assert!(v["demande_en_attente"].is_string());
+}

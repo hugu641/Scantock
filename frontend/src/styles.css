@@ -2381,3 +2381,25 @@ pre.exemple {
 .choix-telephone input {
   margin-top: 0.15rem;
 }
+
+.badge-maj {
+  display: inline-block;
+  margin-top: 0.5rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.badge-maj.ok {
+  background: var(--entree-clair);
+  color: var(--entree);
+}
+
+.badge-maj.nouveau {
+  background: var(--inventaire-clair);
+  color: var(--inventaire);
+}
+
+.statut-maj:not(:empty) {
+  font-weight: 600;
+}

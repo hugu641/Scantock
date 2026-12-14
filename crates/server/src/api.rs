@@ -132,6 +132,10 @@ pub fn routes() -> Router<Etat> {
         // Réglages
         .route("/reglages", get(reglages).put(modifier_reglages))
         .route("/alertes/test", post(tester_alertes))
+        .route(
+            "/mise-a-jour",
+            get(etat_mise_a_jour).post(demander_mise_a_jour),
+        )
         // Échanges
         .route("/export.csv", get(export_csv))
         .route("/export-mouvements.csv", get(export_mouvements_csv))
@@ -154,6 +158,7 @@ async fn statut(State(etat): State<Etat>) -> ApiResultat<Json<Value>> {
     Ok(Json(json!({
         "application": "Scantock",
         "version": env!("CARGO_PKG_VERSION"),
+        "commit": crate::maj::commit_compile(),
         "initialise": !utilisateurs.is_empty(),
         "nom_entreprise": reglages.get("nom_entreprise"),
         "logo": reglages.get("logo"),
@@ -1104,4 +1109,37 @@ async fn mouvement_distant(
     }
     let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
     appliquer_mouvement(&etat, id, &d, &auteur).await
+}
+
+// ------------------------------------------------------------ Mises à jour
+
+/// Version installée, dernière version sur GitHub et état de la mise à jour.
+async fn etat_mise_a_jour(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let installe = crate::maj::commit_compile();
+    let (derniere, erreur) = match crate::maj::derniere_version().await {
+        Ok(d) => (Some(d), None),
+        Err(e) => (None, Some(e)),
+    };
+    let a_jour = match (&derniere, installe.is_empty()) {
+        (Some(d), false) => Some(d.commit == installe),
+        _ => None, // version installée inconnue : impossible de comparer
+    };
+    Ok(Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": installe,
+        "depot": crate::maj::depot(),
+        "derniere": derniere,
+        "erreur": erreur,
+        "a_jour": a_jour,
+        "demande_en_attente": crate::maj::demande_en_attente(&etat.dossier_donnees),
+        "dernier_resultat": crate::maj::dernier_resultat(&etat.dossier_donnees),
+    })))
+}
+
+/// Demande au programme de mise à jour du PC de mettre Scantock à jour.
+async fn demander_mise_a_jour(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    let u = auth.exiger(Role::Admin)?;
+    crate::maj::demander(&etat.dossier_donnees, &u.nom)?;
+    Ok(Json(json!({ "message": "Demande de mise à jour envoyée" })))
 }

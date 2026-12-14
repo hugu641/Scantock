@@ -22,11 +22,26 @@ SAUVEGARDES="$RACINE/sauvegardes"
 forcer=""
 [ "${1:-}" = "--forcer" ] && forcer="oui"
 
+DERNIER=""
 noter() {
     local ligne
     ligne="$(date '+%Y-%m-%d %H:%M:%S')  $*"
     echo "$ligne" >> "$JOURNAL"
     echo "$*"
+    DERNIER="$*"
+}
+
+# Résultat lisible par la page Réglages › Mises à jour (data/.maj-resultat).
+ecrire_resultat() {
+    local code=$1 succes="true" message version
+    [ "$code" -ne 0 ] && succes="false"
+    message="$(printf '%s' "$DERNIER" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    version="$(cat "$VERSION" 2> /dev/null || true)"
+    if [ -d "$RACINE/data" ]; then
+        printf '{"date":"%s","succes":%s,"message":"%s","version":"%s"}\n' \
+            "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$succes" "$message" "$version" \
+            > "$RACINE/data/.maj-resultat" 2> /dev/null || true
+    fi
 }
 
 # Une seule mise à jour à la fois.
@@ -35,8 +50,33 @@ if ! flock -n 9; then
     echo "Une mise à jour est déjà en cours."
     exit 0
 fi
-# Le journal ne garde que les 500 dernières lignes.
-trap '[ -f "$JOURNAL" ] && tail -n 500 "$JOURNAL" > "$JOURNAL.tmp" && mv "$JOURNAL.tmp" "$JOURNAL"' EXIT
+# En sortant : résultat pour la page, et journal limité à 500 lignes.
+terminer() {
+    local code=$?
+    ecrire_resultat "$code"
+    [ -f "$JOURNAL" ] && tail -n 500 "$JOURNAL" > "$JOURNAL.tmp" && mv "$JOURNAL.tmp" "$JOURNAL"
+}
+trap terminer EXIT
+
+# Demande faite depuis la page (bouton « Mettre à jour maintenant ») : prise en charge.
+rm -f "$RACINE/data/.demande-maj"
+
+# Surveillance instantanée de ce fichier de demande (ajoutée aux anciennes installations).
+if [ "$(id -u)" -eq 0 ] && [ -f /etc/systemd/system/scantock-maj.service ] \
+    && [ ! -f /etc/systemd/system/scantock-maj.path ]; then
+    cat > /etc/systemd/system/scantock-maj.path <<FIN
+[Unit]
+Description=Demande de mise à jour de Scantock depuis la page Réglages
+
+[Path]
+PathExists=$RACINE/data/.demande-maj
+Unit=scantock-maj.service
+
+[Install]
+WantedBy=multi-user.target
+FIN
+    systemctl daemon-reload && systemctl enable --now scantock-maj.path > /dev/null 2>&1 || true
+fi
 
 if ! docker info > /dev/null 2>&1; then
     noter "Docker n'est pas démarré : mise à jour reportée."
@@ -62,6 +102,8 @@ if ! git reset --hard --quiet origin/main; then
 fi
 
 noter "Compilation de la nouvelle version (peut être longue sur un vieux PC)…"
+# La version compilée est inscrite dans le serveur (affichée dans Réglages).
+export SCANTOCK_COMMIT="$distante"
 if ! docker compose build > "$RACINE/.derniere-compilation.log" 2>&1; then
     noter "ÉCHEC de la compilation : l'ancienne version reste en service (détails : .derniere-compilation.log)."
     exit 1

@@ -47,8 +47,9 @@ command -v systemctl > /dev/null || erreur "systemd est nécessaire"
 
 # ------------------------------------------------------------ Désinstallation
 if [ "$action" = "desinstaller" ]; then
-    systemctl disable --now scantock-maj.timer 2> /dev/null || true
-    rm -f /etc/systemd/system/scantock-maj.service /etc/systemd/system/scantock-maj.timer
+    systemctl disable --now scantock-maj.timer scantock-maj.path 2> /dev/null || true
+    rm -f /etc/systemd/system/scantock-maj.service /etc/systemd/system/scantock-maj.timer \
+        /etc/systemd/system/scantock-maj.path
     systemctl daemon-reload
     if [ -f "$DOSSIER/docker-compose.yml" ]; then (cd "$DOSSIER" && docker compose down) || true; fi
     vert "Scantock est arrêté et la mise à jour automatique désactivée."
@@ -133,8 +134,20 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+cat > /etc/systemd/system/scantock-maj.path <<EOF
+[Unit]
+Description=Demande de mise à jour de Scantock depuis la page Réglages
+
+[Path]
+PathExists=$DOSSIER/data/.demande-maj
+Unit=scantock-maj.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
 systemctl enable --now scantock-maj.timer > /dev/null
+systemctl enable --now scantock-maj.path > /dev/null
 
 # ------------------------------------------------------------ Écran
 gras "5/5  Écran…"

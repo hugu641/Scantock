@@ -12,6 +12,7 @@ pub mod auth;
 pub mod codes;
 pub mod erreur;
 pub mod etat;
+pub mod maj;
 pub mod reseau;
 pub mod statique;
 pub mod tls;

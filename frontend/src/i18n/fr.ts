@@ -411,6 +411,24 @@ export const fr: Record<string, string> = {
   "reglages.a_propos_texte": "Scantock est une application de gestion de stock open source et auto-hébergée (licence MIT).",
   "reglages.version": "Version {version} · serveur {serveur}",
 
+  // Mises à jour
+  "maj.titre": "Mises à jour",
+  "maj.verifier": "Vérifier les mises à jour",
+  "maj.lancer": "Mettre à jour maintenant",
+  "maj.installee": "Version installée",
+  "maj.code_inconnu": "version du code inconnue",
+  "maj.sur_github": "Dernière version sur GitHub",
+  "maj.derniere_maj": "Dernière mise à jour",
+  "maj.a_jour": "Scantock est à jour",
+  "maj.disponible": "Nouvelle version disponible",
+  "maj.confirmer": "Mettre à jour Scantock maintenant ? Le serveur sera indisponible quelques secondes au redémarrage (les données sont sauvegardées avant).",
+  "maj.en_attente": " Demande envoyée, en attente du programme de mise à jour du PC…",
+  "maj.en_cours": " Mise à jour en cours (compilation, puis redémarrage)…",
+  "maj.redemarrage": " Redémarrage de Scantock…",
+  "maj.terminee": "Mise à jour terminée : la page va se recharger.",
+  "maj.pas_pris_en_charge": "La demande n'a pas été prise en charge. Sous Windows, double-cliquez sur activer-mise-a-jour-auto.bat (ou lancez mettre-a-jour.bat) ; sous Linux, utilisez l'installation reliée à GitHub.",
+  "maj.aide": "La mise à jour est faite par le programme de mise à jour de ce PC : activer-mise-a-jour-auto.bat sous Windows, ou l'installation Linux reliée à GitHub. Les données sont sauvegardées avant chaque mise à jour.",
+
   // Utilisateurs
   "utilisateurs.nouveau": "Nouvel utilisateur",
   "utilisateurs.modifier": "Modifier l'utilisateur",

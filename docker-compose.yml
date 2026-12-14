@@ -8,7 +8,10 @@
 
 services:
   scantock:
-    build: .
+    build:
+      context: .
+      args:
+        SCANTOCK_COMMIT: ${SCANTOCK_COMMIT:-}
     image: scantock:local
     container_name: scantock
     restart: unless-stopped

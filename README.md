@@ -153,6 +153,8 @@ Puis ouvrez `http://localhost:8080` sur ce PC, ou `https://<ip-du-serveur>:8443`
 
 **Mise à jour automatique (Windows)** : double-cliquez sur `activer-mise-a-jour-auto.bat`. Chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint) et à chaque ouverture de session, Scantock vérifie s'il existe une nouvelle version sur GitHub. Si oui, il la compile pendant que l'ancienne continue de tourner, **sauvegarde le dossier `data`** dans `sauvegardes/` (les 5 dernières sont gardées), puis redémarre sur la nouvelle version et vérifie qu'il répond. Si la compilation échoue, rien ne change. Tout est noté dans `maj-auto.log`. Pour arrêter : `desactiver-mise-a-jour-auto.bat`.
 
+**Depuis la page** : *Réglages › Mises à jour* (administrateur) indique si une nouvelle version est disponible sur GitHub ; le bouton *Mettre à jour maintenant* la fait installer par le programme de mise à jour du PC (sous Linux immédiatement, sous Windows dans les 2 minutes), puis la page se recharge sur la nouvelle version.
+
 **Mise à jour immédiate** : sous Windows, double-cliquez sur `mettre-a-jour.bat`. Ailleurs :
 
 ```bash

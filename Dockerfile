@@ -15,6 +15,8 @@ RUN npm run build
 # ---------------------------------------------------------------- Serveur Rust
 FROM --platform=$BUILDPLATFORM rust:1-bookworm AS serveur
 ARG TARGETARCH
+# Commit Git compilé (transmis par les scripts de mise à jour).
+ARG SCANTOCK_COMMIT=""
 WORKDIR /src
 RUN set -eux; \
     case "$TARGETARCH" in \
@@ -28,7 +30,8 @@ RUN set -eux; \
     rustup target add "$cible"
 ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
-    SCANTOCK_FRONTEND_DIST=/src/frontend/dist
+    SCANTOCK_FRONTEND_DIST=/src/frontend/dist \
+    SCANTOCK_COMMIT=$SCANTOCK_COMMIT
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 # L'application Tauri n'est pas nécessaire pour le serveur : on la retire du workspace.

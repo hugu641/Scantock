@@ -13,11 +13,14 @@
 #   4. redémarre Scantock sur la nouvelle version et vérifie qu'il répond.
 # Tout est noté dans maj-auto.log.
 #
-# Options : -Forcer (reconstruit même sans nouvelle version), -Interactif (affichage console).
+# Options : -Forcer (reconstruit même sans nouvelle version), -Interactif (affichage console),
+#           -SurDemande (ne fait rien sauf si le bouton « Mettre à jour maintenant » de la
+#           page Réglages a déposé une demande : utilisé par la tâche lancée toutes les 2 min).
 
 param(
     [switch]$Forcer,
-    [switch]$Interactif
+    [switch]$Interactif,
+    [switch]$SurDemande
 )
 
 $ErrorActionPreference = 'Continue'
@@ -28,15 +31,36 @@ $journal = Join-Path $racine 'maj-auto.log'
 $fichierVersion = Join-Path $racine '.version-deployee'
 $dossierSauvegardes = Join-Path $racine 'sauvegardes'
 $verrou = Join-Path $racine '.maj-en-cours'
+$demande = Join-Path $racine 'data\.demande-maj'
+$resultat = Join-Path $racine 'data\.maj-resultat'
+$script:dernierMessage = ''
+
+# Tâche toutes les 2 minutes : rien à faire sans demande venue de la page.
+if ($SurDemande -and -not (Test-Path -LiteralPath $demande)) { exit 0 }
 
 function Noter([string]$message) {
     $ligne = '{0}  {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
     Add-Content -LiteralPath $journal -Value $ligne -Encoding UTF8
     if ($Interactif) { Write-Host $message }
+    $script:dernierMessage = $message
 }
 
 function Terminer([int]$code) {
     Remove-Item -LiteralPath $verrou -Force -ErrorAction SilentlyContinue
+    # Résultat lisible par la page Réglages › Mises à jour.
+    if (Test-Path -LiteralPath (Join-Path $racine 'data')) {
+        $version = ''
+        if (Test-Path -LiteralPath $fichierVersion) {
+            $version = ([string](Get-Content -LiteralPath $fichierVersion -Raw -Force)).Trim()
+        }
+        $json = [ordered]@{
+            date    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            succes  = ($code -eq 0)
+            message = $script:dernierMessage
+            version = $version
+        } | ConvertTo-Json -Compress
+        [System.IO.File]::WriteAllText($resultat, $json, (New-Object System.Text.UTF8Encoding($false)))
+    }
     # Le journal ne garde que les 500 dernières lignes.
     if (Test-Path -LiteralPath $journal) {
         $lignes = Get-Content -LiteralPath $journal -Encoding UTF8
@@ -54,6 +78,8 @@ if ($elementVerrou -and ((Get-Date) - $elementVerrou.LastWriteTime).TotalHours -
     exit 0
 }
 Set-Content -LiteralPath $verrou -Value $PID -Force
+# Demande venue de la page : prise en charge.
+Remove-Item -LiteralPath $demande -Force -ErrorAction SilentlyContinue
 
 # 1. Docker Desktop doit être démarré (il tourne dans la session de l'utilisateur).
 docker info *> $null
@@ -89,6 +115,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 3. Compilation, pendant que l'ancienne version continue de servir.
+# La version compilée est inscrite dans le serveur (affichée dans Réglages).
+$env:SCANTOCK_COMMIT = $distante
 Noter 'Compilation de la nouvelle version (quelques minutes)...'
 if ($Interactif) {
     docker compose build
