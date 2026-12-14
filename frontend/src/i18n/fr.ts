@@ -307,6 +307,7 @@ export const fr: Record<string, string> = {
   "etiquettes.opt_code": "Code en clair",
   "etiquettes.opt_prix": "Prix",
   "etiquettes.opt_emplacement": "Emplacement",
+  "etiquettes.opt_categorie": "Catégorie",
   "etiquettes.copies": "Exemplaires par article",
   "etiquettes.decalage": "Étiquettes déjà utilisées",
   "etiquettes.decalage_aide": "Pour réutiliser une planche entamée",

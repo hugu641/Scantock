@@ -39,6 +39,9 @@ interface Etiquette {
   code: string;
   nom: string;
   detail: string;
+  /** Catégorie affichée (si l'option est cochée) et sa couleur. */
+  categorie?: string;
+  couleur?: string | null;
 }
 
 interface Options {
@@ -48,6 +51,7 @@ interface Options {
   texteCode: boolean;
   prix: boolean;
   emplacement: boolean;
+  categorie: boolean;
   copies: number;
   decalage: number;
   largeurPerso: number;
@@ -62,6 +66,7 @@ function lireOptions(): Options {
     texteCode: true,
     prix: false,
     emplacement: false,
+    categorie: true,
     copies: 1,
     decalage: 0,
     largeurPerso: 60,
@@ -86,6 +91,14 @@ function cheminSymbole(code: string, symbole: Options["symbole"]): string {
   return symbole === "qr" ? `/qr/${c}.svg?taille=300` : `/code128/${c}.svg?texte=0`;
 }
 
+/** Catégorie avec une pastille de sa couleur (imprimée en couleur si l'imprimante le permet). */
+function categorieEtiquette(nom: string, couleur: string | null | undefined): HTMLElement {
+  const pastille = h("span", { class: "pastille-categorie" });
+  // Couleur posée via le CSSOM : une valeur invalide est simplement ignorée.
+  if (couleur) pastille.style.backgroundColor = couleur;
+  return h("div", { class: "etiquette-categorie" }, pastille, h("span", null, nom));
+}
+
 /** Construit le DOM d'une étiquette. */
 function construireEtiquette(e: Etiquette, o: Options, f: Format, images: Map<string, string>): HTMLElement {
   const img = h("img", { class: `symbole ${o.symbole}`, alt: e.code, src: images.get(e.code) ?? "" });
@@ -99,6 +112,7 @@ function construireEtiquette(e: Etiquette, o: Options, f: Format, images: Map<st
       { class: "etiquette-texte" },
       o.nom && e.nom ? h("div", { class: "etiquette-nom" }, e.nom) : null,
       o.texteCode ? h("div", { class: "etiquette-code" }, e.code) : null,
+      e.categorie ? categorieEtiquette(e.categorie, e.couleur) : null,
       e.detail ? h("div", { class: "etiquette-detail" }, e.detail) : null,
     ),
   );
@@ -142,7 +156,13 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     const details: string[] = [];
     if (o.prix && suiviPrix() && p.prix_achat !== null) details.push(montant(p.prix_achat, devise()));
     if (o.emplacement && p.emplacement_nom) details.push(p.emplacement_nom);
-    return { code: p.code, nom: p.nom, detail: details.join(" · ") };
+    return {
+      code: p.code,
+      nom: p.nom,
+      detail: details.join(" · "),
+      categorie: o.categorie && p.categorie_nom ? p.categorie_nom : undefined,
+      couleur: p.categorie_couleur,
+    };
   };
   const produitsSelectionnes = new Map<string, Produit>();
 
@@ -158,7 +178,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     ],
     o.symbole,
   );
-  const caseOpt = (cle: "nom" | "texteCode" | "prix" | "emplacement", libelle: string) => {
+  const caseOpt = (cle: "nom" | "texteCode" | "prix" | "emplacement" | "categorie", libelle: string) => {
     const c = h("input", { type: "checkbox", props: { checked: o[cle] } });
     c.addEventListener("change", () => {
       o[cle] = c.checked;
@@ -425,7 +445,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
           champ(t("etiquettes.format"), format),
           zonePerso,
           champ(t("etiquettes.symbole"), symbole),
-          h("div", { class: "options-cases" }, caseOpt("nom", t("etiquettes.opt_nom")), caseOpt("texteCode", t("etiquettes.opt_code")), suiviPrix() ? caseOpt("prix", t("etiquettes.opt_prix")) : null, caseOpt("emplacement", t("etiquettes.opt_emplacement"))),
+          h("div", { class: "options-cases" }, caseOpt("nom", t("etiquettes.opt_nom")), caseOpt("texteCode", t("etiquettes.opt_code")), suiviPrix() ? caseOpt("prix", t("etiquettes.opt_prix")) : null, caseOpt("categorie", t("etiquettes.opt_categorie")), caseOpt("emplacement", t("etiquettes.opt_emplacement"))),
           h("div", { class: "grille-2" }, champ(t("etiquettes.copies"), copies), zoneDecalage),
           imprimer,
           h("p", { class: "discret petit" }, t("etiquettes.aide_impression")),
