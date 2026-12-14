@@ -3,7 +3,7 @@
 import { api, requete, urlImage } from "../api";
 import { carteProduit, vide } from "../composants";
 import { champ, differer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
-import { devise, ecrireLocal, lireLocal, peut, suiviPrix } from "../etat";
+import { devise, ecrireLocal, etat, lireLocal, peut, suiviPrix } from "../etat";
 import { montant, t } from "../i18n";
 import type { Parametres } from "../main";
 import type { Produit } from "../types";
@@ -42,6 +42,20 @@ interface Etiquette {
   /** Catégorie affichée (si l'option est cochée) et sa couleur. */
   categorie?: string;
   couleur?: string | null;
+  /** Étiquette de séparation entre deux groupes (porte le nom du groupe dans `nom`). */
+  separateur?: boolean;
+}
+
+/** Ordre d'impression. */
+type Tri = "ajout" | "nom" | "nom_desc" | "categorie" | "emplacement" | "code" | "quantite" | "quantite_desc" | "recent";
+/** Regroupement des étiquettes. */
+type Groupe = "aucun" | "categorie" | "emplacement";
+
+/** Une page (planche) ou, pour un rouleau, toute la bande. */
+interface PageEtiquettes {
+  /** Groupe de la page quand chaque groupe commence une nouvelle page. */
+  groupe: string | null;
+  cases: (Etiquette | null)[];
 }
 
 interface Options {
@@ -53,6 +67,14 @@ interface Options {
   emplacement: boolean;
   categorie: boolean;
   copies: number;
+  /** `fixe` : `copies` exemplaires ; `stock` : un par unité en stock (au moins 1). */
+  modeCopies: "fixe" | "stock";
+  tri: Tri;
+  groupe: Groupe;
+  /** Chaque groupe commence sur une nouvelle planche. */
+  nouvellePage: boolean;
+  /** Étiquette portant le nom du groupe avant chaque groupe. */
+  separateur: boolean;
   decalage: number;
   largeurPerso: number;
   hauteurPerso: number;
@@ -68,6 +90,11 @@ function lireOptions(): Options {
     emplacement: false,
     categorie: true,
     copies: 1,
+    modeCopies: "fixe",
+    tri: "ajout",
+    groupe: "aucun",
+    nouvellePage: true,
+    separateur: false,
     decalage: 0,
     largeurPerso: 60,
     hauteurPerso: 30,
@@ -101,6 +128,16 @@ function categorieEtiquette(nom: string, couleur: string | null | undefined): HT
 
 /** Construit le DOM d'une étiquette. */
 function construireEtiquette(e: Etiquette, o: Options, f: Format, images: Map<string, string>): HTMLElement {
+  if (e.separateur) {
+    const pastille = h("span", { class: "pastille-categorie" });
+    if (e.couleur) pastille.style.backgroundColor = e.couleur;
+    return h(
+      "div",
+      { class: "etiquette separateur" },
+      h("div", { class: "separateur-type" }, e.detail),
+      h("div", { class: "separateur-nom" }, e.couleur ? pastille : null, h("span", null, e.nom)),
+    );
+  }
   const img = h("img", { class: `symbole ${o.symbole}`, alt: e.code, src: images.get(e.code) ?? "" });
   const paysage = o.symbole === "qr" && f.largeur >= f.hauteur * 1.3;
   return h(
@@ -137,13 +174,6 @@ function styleImpression(f: Format): string {
     #zone-impression .etiquette { width: ${mm(f.largeur)}; height: ${mm(f.hauteur)}; page-break-after: always; break-after: page; }`;
 }
 
-/** Répartit les étiquettes en feuilles. */
-function feuilles(liste: (Etiquette | null)[], f: Format): (Etiquette | null)[][] {
-  const parFeuille = f.type === "planche" ? (f.colonnes ?? 1) * (f.lignes ?? 1) : liste.length || 1;
-  const r: (Etiquette | null)[][] = [];
-  for (let i = 0; i < liste.length; i += parFeuille) r.push(liste.slice(i, i + parFeuille));
-  return r;
-}
 
 export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () => void {
   const o = lireOptions();
@@ -192,10 +222,18 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   const decalage = h("input", { type: "number", min: "0", max: "200", props: { value: "0" } });
   const zoneDecalage = champ(t("etiquettes.decalage"), decalage, t("etiquettes.decalage_aide"));
 
+  let zones: { plage: HTMLElement; copies: HTMLElement; nouvellePage: HTMLElement; separateur: HTMLElement } | null = null;
   const majVisibilite = () => {
     const f = formatEffectif(o);
     zonePerso.hidden = o.format !== "perso";
     zoneDecalage.hidden = f.type !== "planche";
+    // Réglages d'organisation (créés plus bas, d'où le test).
+    if (zones) {
+      zones.plage.hidden = f.type !== "planche";
+      zones.copies.hidden = o.modeCopies !== "fixe";
+      zones.nouvellePage.hidden = o.groupe === "aucun" || f.type !== "planche";
+      zones.separateur.hidden = o.groupe === "aucun";
+    }
   };
   format.addEventListener("change", () => {
     o.format = format.value;
@@ -226,11 +264,72 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     void apercu();
   });
 
+  // ------------------------------------------------------ Organisation
+  /** Plage de pages à imprimer (0 = toutes) ; non mémorisée, comme le décalage. */
+  const plage = { de: 0, a: 0 };
+  const choix = <K extends "tri" | "groupe" | "modeCopies">(cle: K, options: { valeur: Options[K]; libelle: string }[]) => {
+    const sel = liste(options as { valeur: string; libelle: string }[], o[cle]);
+    sel.addEventListener("change", () => {
+      o[cle] = sel.value as Options[K];
+      majVisibilite();
+      sauver();
+      void apercu();
+    });
+    return sel;
+  };
+  const choixTri = choix("tri", [
+    { valeur: "ajout", libelle: t("etiquettes.tri_ajout") },
+    { valeur: "nom", libelle: t("etiquettes.tri_nom") },
+    { valeur: "nom_desc", libelle: t("etiquettes.tri_nom_desc") },
+    { valeur: "categorie", libelle: t("etiquettes.tri_categorie") },
+    { valeur: "emplacement", libelle: t("etiquettes.tri_emplacement") },
+    { valeur: "code", libelle: t("etiquettes.tri_code") },
+    { valeur: "quantite", libelle: t("etiquettes.tri_quantite") },
+    { valeur: "quantite_desc", libelle: t("etiquettes.tri_quantite_desc") },
+    { valeur: "recent", libelle: t("etiquettes.tri_recent") },
+  ]);
+  const choixGroupe = choix("groupe", [
+    { valeur: "aucun", libelle: t("etiquettes.groupe_aucun") },
+    { valeur: "categorie", libelle: t("etiquettes.groupe_categorie") },
+    { valeur: "emplacement", libelle: t("etiquettes.groupe_emplacement") },
+  ]);
+  const choixCopies = choix("modeCopies", [
+    { valeur: "fixe", libelle: t("etiquettes.copies_fixe") },
+    { valeur: "stock", libelle: t("etiquettes.copies_stock") },
+  ]);
+  const caseBool = (cle: "nouvellePage" | "separateur", libelle: string, aide: string) => {
+    const c = h("input", { type: "checkbox", props: { checked: o[cle] } });
+    c.addEventListener("change", () => {
+      o[cle] = c.checked;
+      sauver();
+      void apercu();
+    });
+    return h("label", { class: "case" }, c, h("span", null, libelle, h("br"), h("small", { class: "discret" }, aide)));
+  };
+  const caseNouvellePage = caseBool("nouvellePage", t("etiquettes.nouvelle_page"), t("etiquettes.nouvelle_page_aide"));
+  const caseSeparateur = caseBool("separateur", t("etiquettes.separateur"), t("etiquettes.separateur_aide"));
+  const pageDe = h("input", { type: "number", min: "1", placeholder: "1", "aria-label": t("etiquettes.page_de") });
+  const pageA = h("input", { type: "number", min: "1", placeholder: t("etiquettes.derniere"), "aria-label": t("etiquettes.page_a") });
+  for (const [el, cle] of [[pageDe, "de"], [pageA, "a"]] as [HTMLInputElement, "de" | "a"][]) {
+    el.addEventListener(
+      "input",
+      differer(() => {
+        const v = parseInt(el.value, 10);
+        plage[cle] = Number.isFinite(v) && v > 0 ? v : 0;
+        void apercu();
+      }, 300),
+    );
+  }
+  const zonePlage = champ(t("etiquettes.pages"), h("div", { class: "ligne plage-pages" }, pageDe, h("span", null, t("etiquettes.a")), pageA), t("etiquettes.pages_aide"));
+  const zoneCopies = champ(t("etiquettes.copies"), copies);
+  zones = { plage: zonePlage, copies: zoneCopies, nouvellePage: caseNouvellePage, separateur: caseSeparateur };
+
   // --------------------------------------------------------- Sélection
   const listeSelection = h("div", { class: "liste-selection" });
   const majSelection = () => {
     remplacer(
       listeSelection,
+      selection.size ? h("p", { class: "discret petit" }, t("etiquettes.n_selectionnes", { n: selection.size })) : null,
       selection.size
         ? [...selection.entries()].map(([cle, e]) =>
             h(
@@ -320,17 +419,188 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   );
   const vider = h("button", { class: "btn btn-petit", on: { click: () => { selection.clear(); produitsSelectionnes.clear(); majSelection(); void apercu(); } } }, t("etiquettes.vider"));
 
+  // ------------------------------------------- Ajout groupé par filtres
+  let catalogue: Produit[] | null = null;
+  const chargerCatalogue = async (frais = false) => {
+    if (!catalogue || frais) catalogue = await api<Produit[]>("GET", "/produits");
+    return catalogue;
+  };
+  const filtreCategorie = liste(
+    [
+      { valeur: "", libelle: t("stock.toutes_categories") },
+      { valeur: "0", libelle: t("etiquettes.sans_categorie") },
+      ...etat.categories.map((c) => ({ valeur: String(c.id), libelle: c.nom })),
+    ],
+    "",
+    { "aria-label": t("produit.categorie") },
+  );
+  const filtreEmplacement = liste(
+    [
+      { valeur: "", libelle: t("stock.tous_emplacements") },
+      { valeur: "0", libelle: t("etiquettes.sans_emplacement") },
+      ...etat.emplacements.map((e) => ({ valeur: String(e.id), libelle: e.nom })),
+    ],
+    "",
+    { "aria-label": t("produit.emplacement") },
+  );
+  const filtreEtat = liste(
+    [
+      { valeur: "", libelle: t("etiquettes.etat_tous") },
+      { valeur: "en_stock", libelle: t("etiquettes.etat_en_stock") },
+      { valeur: "stock_bas", libelle: t("etiquettes.etat_stock_bas") },
+      { valeur: "rupture", libelle: t("etiquettes.etat_rupture") },
+    ],
+    "",
+    { "aria-label": t("etiquettes.etat") },
+  );
+  const filtreCode = liste(
+    [
+      { valeur: "", libelle: t("etiquettes.code_tous") },
+      { valeur: "interne", libelle: t("etiquettes.code_interne") },
+      { valeur: "fabricant", libelle: t("etiquettes.code_fabricant") },
+    ],
+    "",
+    { "aria-label": t("etiquettes.code") },
+  );
+  const filtreDate = liste(
+    [
+      { valeur: "", libelle: t("etiquettes.date_toujours") },
+      { valeur: "1", libelle: t("etiquettes.date_jour") },
+      { valeur: "7", libelle: t("etiquettes.date_semaine") },
+      { valeur: "30", libelle: t("etiquettes.date_mois") },
+    ],
+    "",
+    { "aria-label": t("etiquettes.date") },
+  );
+  const filtres = [filtreCategorie, filtreEmplacement, filtreEtat, filtreCode, filtreDate];
+  const correspond = (p: Produit): boolean => {
+    const id = (v: string, x: number | null) => v === "" || (v === "0" ? x === null : x === Number(v));
+    if (!id(filtreCategorie.value, p.categorie_id) || !id(filtreEmplacement.value, p.emplacement_id)) return false;
+    const e = filtreEtat.value;
+    if (e === "en_stock" && p.quantite <= 0) return false;
+    if (e === "stock_bas" && !p.stock_bas) return false;
+    if (e === "rupture" && p.quantite > 0) return false;
+    const interne = p.code.toUpperCase().startsWith("STK-");
+    if ((filtreCode.value === "interne" && !interne) || (filtreCode.value === "fabricant" && interne)) return false;
+    if (filtreDate.value) {
+      const limite = Date.now() - Number(filtreDate.value) * 86_400_000;
+      if (Date.parse(p.modifie_le) < limite) return false;
+    }
+    return true;
+  };
+  const ajouterFiltre = h("button", { class: "btn btn-primaire btn-petit", type: "button" }, icone("plus"), t("etiquettes.ajouter_filtre"));
+  const compterFiltre = async () => {
+    try {
+      const n = (await chargerCatalogue()).filter(correspond).length;
+      remplacer(ajouterFiltre, icone("plus"), t("etiquettes.ajouter_n", { n }));
+      ajouterFiltre.disabled = n === 0;
+    } catch {
+      /* hors ligne : le bouton recharge la liste */
+    }
+  };
+  filtres.forEach((f) => f.addEventListener("change", () => void compterFiltre()));
+  ajouterFiltre.addEventListener("click", () =>
+    void occupe(ajouterFiltre, async () => {
+      const r = (await chargerCatalogue(true)).filter(correspond);
+      for (const p of r) {
+        produitsSelectionnes.set(`p${p.id}`, p);
+        selection.set(`p${p.id}`, etiquetteDe(p));
+      }
+      toast(t("etiquettes.ajoutes", { n: r.length }), "succes");
+      majSelection();
+      await apercu();
+      await compterFiltre();
+    }),
+  );
+  const panneauFiltres = h(
+    "details",
+    { class: "ajout-filtre" },
+    h("summary", null, t("etiquettes.ajout_filtre_titre")),
+    h("div", { class: "grille-filtres" }, filtres),
+    h("div", { class: "actions gauche" }, ajouterFiltre),
+  );
+  panneauFiltres.addEventListener("toggle", () => {
+    if (panneauFiltres.open) void compterFiltre();
+  });
+
   // ------------------------------------------------------------ Aperçu
   const zoneApercu = h("div", { class: "apercu-etiquettes" });
   const styleApercu = h("style");
 
-  /** Liste finale (copies + emplacements sautés). */
-  const listeFinale = (): (Etiquette | null)[] => {
+  const comparateur = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+  const texte = (a: string | null | undefined, b: string | null | undefined) =>
+    a && b ? comparateur.compare(a, b) : a ? -1 : b ? 1 : 0; // valeurs vides en dernier
+
+  /** Ordre d'impression des articles sélectionnés. */
+  const articlesTries = (): { e: Etiquette; p: Produit | undefined; rang: number }[] => {
+    const items = [...selection.entries()].map(([cle, e], rang) => ({ e, p: produitsSelectionnes.get(cle), rang }));
+    const nom = (x: (typeof items)[number]) => x.p?.nom ?? x.e.nom;
+    const cmp: Record<Tri, (a: (typeof items)[number], b: (typeof items)[number]) => number> = {
+      ajout: (a, b) => a.rang - b.rang,
+      nom: (a, b) => texte(nom(a), nom(b)),
+      nom_desc: (a, b) => texte(nom(b), nom(a)),
+      categorie: (a, b) => texte(a.p?.categorie_nom, b.p?.categorie_nom) || texte(nom(a), nom(b)),
+      emplacement: (a, b) => texte(a.p?.emplacement_nom, b.p?.emplacement_nom) || texte(nom(a), nom(b)),
+      code: (a, b) => texte(a.e.code, b.e.code),
+      quantite: (a, b) => (a.p?.quantite ?? 0) - (b.p?.quantite ?? 0) || texte(nom(a), nom(b)),
+      quantite_desc: (a, b) => (b.p?.quantite ?? 0) - (a.p?.quantite ?? 0) || texte(nom(a), nom(b)),
+      recent: (a, b) => (b.p?.modifie_le ?? "").localeCompare(a.p?.modifie_le ?? "") || a.rang - b.rang,
+    };
+    return items.sort(cmp[o.tri] ?? cmp.ajout);
+  };
+
+  /** Nombre d'exemplaires d'un article. */
+  const exemplaires = (p: Produit | undefined): number =>
+    o.modeCopies === "stock" && p ? Math.max(1, Math.min(500, Math.ceil(p.quantite))) : o.copies;
+
+  /** Groupes d'étiquettes (un seul sans regroupement), dans l'ordre d'impression. */
+  const groupes = (): { nom: string | null; couleur: string | null; etiquettes: Etiquette[] }[] => {
+    const tries = articlesTries();
+    const cle = (p: Produit | undefined): { nom: string; couleur: string | null; rang: number } => {
+      if (!p) return { nom: t("etiquettes.groupe_vierges"), couleur: null, rang: 2 };
+      const nom = o.groupe === "categorie" ? p.categorie_nom : p.emplacement_nom;
+      if (!nom) return { nom: t(o.groupe === "categorie" ? "etiquettes.sans_categorie" : "etiquettes.sans_emplacement"), couleur: null, rang: 1 };
+      return { nom, couleur: o.groupe === "categorie" ? p.categorie_couleur : null, rang: 0 };
+    };
+    const map = new Map<string, { nom: string | null; couleur: string | null; rang: number; etiquettes: Etiquette[] }>();
+    for (const { e, p } of tries) {
+      const g = o.groupe === "aucun" ? { nom: null, couleur: null, rang: 0 } : cle(p);
+      const k = `${g.rang}|${g.nom ?? ""}`;
+      if (!map.has(k)) map.set(k, { ...g, etiquettes: [] });
+      const n = exemplaires(p);
+      for (let i = 0; i < n; i++) map.get(k)!.etiquettes.push(e);
+    }
+    return [...map.values()].sort((a, b) => a.rang - b.rang || texte(a.nom, b.nom));
+  };
+
+  /** Pages à imprimer : copies, regroupement, séparateurs, nouvelles pages et étiquettes sautées. */
+  const pages = (): PageEtiquettes[] => {
     const f = formatEffectif(o);
-    const r: (Etiquette | null)[] = [];
-    if (f.type === "planche") for (let i = 0; i < o.decalage; i++) r.push(null);
-    for (const e of selection.values()) for (let i = 0; i < o.copies; i++) r.push(e);
-    return r;
+    const gs = groupes();
+    const typeGroupe = t(o.groupe === "categorie" ? "produit.categorie" : "produit.emplacement");
+    const avecSeparateur = (g: (typeof gs)[number]): Etiquette[] =>
+      o.separateur && o.groupe !== "aucun"
+        ? [{ code: "", nom: g.nom ?? "", detail: typeGroupe, couleur: g.couleur, separateur: true }, ...g.etiquettes]
+        : g.etiquettes;
+    const sautees: null[] = f.type === "planche" ? Array.from({ length: o.decalage }, () => null) : [];
+    if (f.type === "rouleau") return [{ groupe: null, cases: gs.flatMap(avecSeparateur) }];
+    const parFeuille = (f.colonnes ?? 1) * (f.lignes ?? 1);
+    const decouper = (cases: (Etiquette | null)[], groupe: string | null): PageEtiquettes[] => {
+      const r: PageEtiquettes[] = [];
+      for (let i = 0; i < cases.length; i += parFeuille) r.push({ groupe, cases: cases.slice(i, i + parFeuille) });
+      return r;
+    };
+    if (o.groupe !== "aucun" && o.nouvellePage) {
+      return gs.flatMap((g, i) => decouper([...(i === 0 ? sautees : []), ...avecSeparateur(g)], g.nom));
+    }
+    return decouper([...sautees, ...gs.flatMap(avecSeparateur)], null);
+  };
+
+  /** Pages retenues pour l'impression (plage « de … à … »). */
+  const pagesAImprimer = (toutes: PageEtiquettes[]): PageEtiquettes[] => {
+    const de = Math.max(1, plage.de || 1);
+    const a = Math.min(toutes.length, plage.a || toutes.length);
+    return toutes.slice(de - 1, Math.max(de - 1, a));
   };
 
   /** Charge les images manquantes (en parallèle, par lots). */
@@ -350,28 +620,53 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   };
 
   let generationApercu = 0;
+  let pageApercu = 0;
   const apercu = async () => {
     const g = ++generationApercu;
     const f = formatEffectif(o);
-    const tout = listeFinale();
     if (!selection.size) {
       remplacer(zoneApercu);
       return;
     }
-    const premiere = feuilles(tout, f)[0] ?? [];
-    await chargerImages(premiere.filter(Boolean).map((e) => e!.code));
+    const toutes = pages();
+    pageApercu = Math.min(Math.max(0, pageApercu), toutes.length - 1);
+    const page = toutes[pageApercu] ?? { groupe: null, cases: [] };
+    const visibles = f.type === "planche" ? page.cases : page.cases.slice(0, 12);
+    await chargerImages(visibles.filter((e): e is Etiquette => !!e && !e.separateur).map((e) => e.code));
     if (g !== generationApercu) return;
     styleApercu.textContent = `.apercu-etiquettes .etiquette { width: ${f.largeur}mm; height: ${f.hauteur}mm; }`;
-    const total = tout.filter(Boolean).length;
+    const total = toutes.reduce((n, p) => n + p.cases.filter((e) => e && !e.separateur).length, 0);
+    const retenues = pagesAImprimer(toutes);
+    const dansPlage = retenues.includes(page);
+    const nbGroupes = o.groupe === "aucun" ? 0 : groupes().length;
+    const aller = (d: number) => {
+      pageApercu += d;
+      void apercu();
+    };
     remplacer(
       zoneApercu,
-      h("p", { class: "discret petit" }, t("etiquettes.resume", { n: total, f: feuilles(tout, f).length })),
+      h(
+        "p",
+        { class: "discret petit" },
+        t("etiquettes.resume", { n: total, f: toutes.length }),
+        nbGroupes ? ` · ${t("etiquettes.resume_groupes", { n: nbGroupes })}` : null,
+        retenues.length !== toutes.length ? ` · ${t("etiquettes.resume_plage", { n: retenues.length })}` : null,
+      ),
+      f.type === "planche" && toutes.length > 1
+        ? h(
+            "div",
+            { class: "navigation-pages" },
+            h("button", { class: "btn btn-petit", type: "button", disabled: pageApercu === 0, "aria-label": t("etiquettes.page_precedente"), on: { click: () => aller(-1) } }, "‹"),
+            h("strong", null, t("etiquettes.page_n", { n: pageApercu + 1, total: toutes.length })),
+            h("button", { class: "btn btn-petit", type: "button", disabled: pageApercu >= toutes.length - 1, "aria-label": t("etiquettes.page_suivante"), on: { click: () => aller(1) } }, "›"),
+            page.groupe ? h("span", { class: "badge-groupe" }, page.groupe) : null,
+            dansPlage ? null : h("span", { class: "discret petit" }, t("etiquettes.hors_plage")),
+          )
+        : null,
       h(
         "div",
-        { class: `apercu-feuille ${f.type}`, style: f.type === "planche" ? `grid-template-columns: repeat(${f.colonnes}, ${f.largeur}mm)` : "" },
-        (f.type === "planche" ? premiere : premiere.slice(0, 6)).map((e) =>
-          e ? construireEtiquette(e, o, f, images) : h("div", { class: "etiquette sautee" }),
-        ),
+        { class: `apercu-feuille ${f.type}${dansPlage ? "" : " hors-plage"}`, style: f.type === "planche" ? `grid-template-columns: repeat(${f.colonnes}, ${f.largeur}mm)` : "" },
+        visibles.map((e) => (e ? construireEtiquette(e, o, f, images) : h("div", { class: "etiquette sautee" }))),
       ),
     );
   };
@@ -382,8 +677,9 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     void occupe(imprimer, async () => {
       if (!selection.size) throw new Error(t("etiquettes.selection_vide"));
       const f = formatEffectif(o);
-      const tout = listeFinale();
-      await chargerImages(tout.filter(Boolean).map((e) => e!.code));
+      const retenues = pagesAImprimer(pages());
+      if (!retenues.length) throw new Error(t("etiquettes.plage_vide"));
+      await chargerImages(retenues.flatMap((p) => p.cases).filter((e): e is Etiquette => !!e && !e.separateur).map((e) => e.code));
       document.getElementById("zone-impression")?.remove();
       const style = h("style", { id: "style-impression" });
       style.textContent = styleImpression(f);
@@ -391,8 +687,8 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
         "div",
         { id: "zone-impression" },
         style,
-        feuilles(tout, f).map((feuille) =>
-          h("div", { class: "feuille" }, feuille.map((e) => (e ? construireEtiquette(e, o, f, images) : h("div", { class: "etiquette sautee" })))),
+        retenues.map((page) =>
+          h("div", { class: "feuille" }, page.cases.map((e) => (e ? construireEtiquette(e, o, f, images) : h("div", { class: "etiquette sautee" })))),
         ),
       );
       document.body.appendChild(zone);
@@ -433,6 +729,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
           recherche,
           suggestions,
           h("div", { class: "ligne wrap" }, tousLesProduits, vider),
+          panneauFiltres,
           peut("utilisateur")
             ? h("div", { class: "ligne wrap" }, nbVierges, genererVierges, h("small", { class: "aide" }, t("etiquettes.vierges_aide")))
             : null,
@@ -446,10 +743,24 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
           zonePerso,
           champ(t("etiquettes.symbole"), symbole),
           h("div", { class: "options-cases" }, caseOpt("nom", t("etiquettes.opt_nom")), caseOpt("texteCode", t("etiquettes.opt_code")), suiviPrix() ? caseOpt("prix", t("etiquettes.opt_prix")) : null, caseOpt("categorie", t("etiquettes.opt_categorie")), caseOpt("emplacement", t("etiquettes.opt_emplacement"))),
-          h("div", { class: "grille-2" }, champ(t("etiquettes.copies"), copies), zoneDecalage),
+          h("div", { class: "grille-2" }, champ(t("etiquettes.mode_copies"), choixCopies), zoneCopies),
+          zoneDecalage,
           imprimer,
           h("p", { class: "discret petit" }, t("etiquettes.aide_impression")),
         ),
+      ),
+      h(
+        "section",
+        { class: "carte" },
+        h("h2", null, t("etiquettes.organisation")),
+        h(
+          "div",
+          { class: "grille-organisation" },
+          champ(t("etiquettes.tri"), choixTri),
+          champ(t("etiquettes.regrouper"), choixGroupe, t("etiquettes.regrouper_aide")),
+          zonePlage,
+        ),
+        h("div", { class: "options-cases" }, caseNouvellePage, caseSeparateur),
       ),
       h("section", { class: "carte" }, h("h2", null, t("etiquettes.apercu")), zoneApercu),
     ),

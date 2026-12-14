@@ -2527,3 +2527,21 @@ pre.exemple {
 .btn-lien { background: none; border: none; color: var(--texte-2); text-decoration: underline; padding: .3rem; min-height: 0; cursor: pointer; font: inherit; }
 @media (max-width: 600px) { .bouton-tuto span { display: none; } }
 @media (prefers-reduced-motion: reduce) { .tuto-projecteur, .tuto-main { animation: none; } }
+
+/* ------------------------------------------------- Étiquettes : organisation */
+.grille-organisation { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .25rem 1rem; }
+.plage-pages { align-items: center; gap: .5rem; }
+.plage-pages input { max-width: 7rem; }
+.ajout-filtre { margin: .5rem 0; border: 1px solid var(--bordure); border-radius: 10px; padding: .5rem .75rem; }
+.ajout-filtre summary { cursor: pointer; font-weight: 600; }
+.grille-filtres { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .5rem; margin: .6rem 0; }
+.navigation-pages { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.badge-groupe { padding: .1rem .6rem; border-radius: 999px; background: var(--primaire-clair); color: var(--primaire-fonce); font-weight: 600; font-size: .85rem; }
+.apercu-feuille.hors-plage { opacity: .45; }
+.etiquette.separateur {
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+  padding: 2mm 3mm; border-left: 2mm solid #000; box-sizing: border-box;
+}
+.separateur-type { font-size: 7pt; text-transform: uppercase; letter-spacing: .05em; color: #444; }
+.separateur-nom { display: flex; align-items: center; gap: 1.5mm; font-size: 12pt; font-weight: 800; line-height: 1.1; }
+.separateur-nom .pastille-categorie { width: 3.5mm; height: 3.5mm; }
