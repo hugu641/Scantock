@@ -27,3 +27,7 @@ services:
       # Certificat personnalisé, s'il est défini dans .env (fichiers placés dans ./data).
       SCANTOCK_TLS_CERT: ${SCANTOCK_TLS_CERT:-}
       SCANTOCK_TLS_KEY: ${SCANTOCK_TLS_KEY:-}
+      # Espace dev du développeur (reçoit les suggestions des utilisateurs), défini dans .env.
+      SCANTOCK_DEV_NTFY: ${SCANTOCK_DEV_NTFY:-}
+      SCANTOCK_DEV_NTFY_JETON: ${SCANTOCK_DEV_NTFY_JETON:-}
+      SCANTOCK_DEV_DISCORD: ${SCANTOCK_DEV_DISCORD:-}

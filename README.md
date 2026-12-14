@@ -291,7 +291,12 @@ Toutes les options s'utilisent en argument ou en variable d'environnement :
 | `--tls-key` | `SCANTOCK_TLS_KEY` | — | Clé privée PEM correspondante |
 | `--no-mdns` | `SCANTOCK_NO_MDNS` | — | Désactive l'annonce sur le réseau local |
 | `--url-publique` | `SCANTOCK_URL_PUBLIQUE` | — | Adresse(s) affichée(s) dans le QR de connexion |
+| — | `SCANTOCK_DEV_NTFY` | — | Espace dev : sujet ntfy recevant les suggestions (ex. `https://ntfy.sh/scantock-dev-xxx`) |
+| — | `SCANTOCK_DEV_NTFY_JETON` | — | Jeton ntfy protégeant l'envoi vers l'espace dev |
+| — | `SCANTOCK_DEV_DISCORD` | — | Espace dev : URL de webhook Discord recevant les suggestions |
 | — | `RUST_LOG` | `info` | Niveau de journalisation |
+
+**Recevoir les suggestions (pour le développeur)** : quand un utilisateur envoie une idée ou signale un problème (bouton *Idée*), le serveur peut vous prévenir directement sur **ntfy** ou **Discord**, en plus de l'enregistrer dans *Réglages › Suggestions*. Renseignez `SCANTOCK_DEV_NTFY` (+ `SCANTOCK_DEV_NTFY_JETON`) et/ou `SCANTOCK_DEV_DISCORD` dans le fichier `.env` — la même valeur sur tous vos serveurs. Ces adresses ne sont **pas** dans les réglages : les utilisateurs ne les voient pas, et votre jeton ntfy (ou l'URL du webhook Discord) sert de mot de passe. La notification indique le type (💡/✨/🐞), le titre, l'auteur et le nom de l'entreprise, pour savoir de quel serveur elle vient.
 
 Contenu du dossier de données :
 

@@ -1256,6 +1256,28 @@ async fn creer_suggestion(
         .base
         .creer_suggestion(&d.genre, &d.titre, &d.description, moi.id)
         .await?;
+    // Prévient le développeur sur son espace dev (ntfy / Discord), si configuré.
+    if crate::alertes::dev_configure() {
+        let genre = match s.genre.as_str() {
+            "probleme" => "🐞 Problème",
+            "amelioration" => "✨ Amélioration",
+            _ => "💡 Idée",
+        };
+        let entreprise = etat
+            .base
+            .reglages()
+            .await
+            .ok()
+            .and_then(|r| r.get("nom_entreprise").map(|n| n.trim().to_string()))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Scantock".to_string());
+        let titre = format!("{genre} — {}", s.titre);
+        let mut message = format!("De : {} ({})", s.auteur, entreprise);
+        if !s.description.is_empty() {
+            message.push_str(&format!("\n\n{}", s.description));
+        }
+        crate::alertes::notifier_developpeur(titre, message);
+    }
     Ok((StatusCode::CREATED, Json(json!(s))))
 }
 
