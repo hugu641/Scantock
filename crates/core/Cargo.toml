@@ -21,6 +21,8 @@ hex.workspace = true
 tokio.workspace = true
 argon2 = "0.5"
 csv = "1"
+calamine = "0.40"
 
 [dev-dependencies]
+rust_xlsxwriter = "0.106"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

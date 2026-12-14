@@ -836,3 +836,105 @@ async fn verification_et_demande_de_mise_a_jour() {
     let (_, v) = appel(&app, "GET", "/api/v1/mise-a-jour", Some(&j), None).await;
     assert!(v["demande_en_attente"].is_string());
 }
+
+#[tokio::test]
+async fn assistant_import_excel() {
+    let app = app().await;
+    let j = installer(&app).await;
+    // Classeur Excel réaliste : titre au-dessus, ligne TOTAL, colonne Fournisseur.
+    let mut classeur = rust_xlsxwriter::Workbook::new();
+    let f = classeur.add_worksheet();
+    let lignes: [&[&str]; 5] = [
+        &["Inventaire atelier"],
+        &["Réf.", "Désignation", "Qté", "Fournisseur", "Remarque"],
+        &["3017620422003", "Vis inox", "12", "Würth", "fragile"],
+        &["4006209012352", "Chevilles 8 mm", "3", "Fischer", ""],
+        &["TOTAL", "", "15", "", ""],
+    ];
+    for (r, l) in lignes.iter().enumerate() {
+        for (c, v) in l.iter().enumerate() {
+            match v.parse::<f64>() {
+                Ok(n) => f.write_number(r as u32, c as u16, n).map(|_| ()),
+                Err(_) => f.write_string(r as u32, c as u16, *v).map(|_| ()),
+            }
+            .expect("écriture");
+        }
+    }
+    let octets = classeur.save_to_buffer().expect("xlsx");
+    let req = Request::post("/api/v1/import/fichier?nom=inventaire.xlsx")
+        .header(header::AUTHORIZATION, format!("Bearer {j}"))
+        .body(Body::from(octets))
+        .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let v: Value =
+        serde_json::from_slice(&rep.into_body().collect().await.expect("corps").to_bytes())
+            .expect("json");
+    assert_eq!(v["analyse"]["ligne_titres"], 1, "{v}");
+    let roles: Vec<String> = v["analyse"]["colonnes"]
+        .as_array()
+        .expect("colonnes")
+        .iter()
+        .map(|c| c["role"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(roles, ["code", "nom", "quantite", "champ", "description"]);
+    assert_eq!(v["nb_nouveaux"], 2);
+    assert_eq!(v["apercu"][0]["nom"], "Vis inox");
+    let jeton = v["jeton"].as_str().expect("jeton").to_string();
+
+    // L'utilisateur ignore la colonne « Remarque » : nouvel aperçu.
+    let choix = json!({"jeton": jeton, "feuille": 0, "ligne_titres": 1,
+        "roles": ["code", "nom", "quantite", "champ", "ignorer"]});
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/import/analyser",
+        Some(&j),
+        Some(choix.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        v["analyse"]["colonnes"][4]["explication"],
+        "choisi par vous"
+    );
+
+    // Import (stock réel), puis le même fichier en réception (quantités ajoutées).
+    let mut avec_mode = choix.clone();
+    avec_mode["mode"] = json!("remplacer");
+    let (s, r) = appel(
+        &app,
+        "POST",
+        "/api/v1/import/appliquer",
+        Some(&j),
+        Some(avec_mode),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["crees"], 2);
+    let (_, p) = appel(
+        &app,
+        "GET",
+        "/api/v1/produits/code/3017620422003",
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(p["quantite"], 12.0);
+    assert_eq!(p["champs"][0]["cle"], "Fournisseur");
+    assert_eq!(
+        p["champs"].as_array().map(Vec::len),
+        Some(1),
+        "Remarque ignorée"
+    );
+    // Le fichier n'est plus en mémoire après l'import.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/import/analyser",
+        Some(&j),
+        Some(choix),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

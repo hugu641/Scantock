@@ -299,6 +299,11 @@ impl Base {
                         }),
                     },
                     auteur,
+                    &OptionsImport {
+                        mode: ModeQuantite::Remplacer,
+                        note: "Import CSV",
+                        fusion: false,
+                    },
                 )
                 .await;
             match resultat {
@@ -311,7 +316,43 @@ impl Base {
     }
 
     /// Importe une ligne ; renvoie `true` si le produit a été créé.
-    async fn importer_ligne(&self, l: LigneImport, auteur: Option<&Utilisateur>) -> Resultat<bool> {
+    /// Importe des lignes déjà interprétées (assistant d'import) : les codes
+    /// secondaires et champs personnalisés s'ajoutent à ceux des articles existants.
+    pub async fn importer_lignes(
+        &self,
+        lignes: Vec<LigneImport>,
+        mode: ModeQuantite,
+        auteur: Option<&Utilisateur>,
+    ) -> Resultat<RapportImport> {
+        let mut rapport = RapportImport::default();
+        let options = OptionsImport {
+            mode,
+            note: "Import de fichier",
+            fusion: true,
+        };
+        for (n, l) in lignes.into_iter().enumerate() {
+            let libelle = if l.nom.is_empty() {
+                l.code.clone().unwrap_or_default()
+            } else {
+                l.nom.clone()
+            };
+            match self.importer_ligne(l, auteur, &options).await {
+                Ok(true) => rapport.crees += 1,
+                Ok(false) => rapport.modifies += 1,
+                Err(e) => rapport
+                    .erreurs
+                    .push(format!("Article {} ({libelle}) : {e}", n + 1)),
+            }
+        }
+        Ok(rapport)
+    }
+
+    async fn importer_ligne(
+        &self,
+        l: LigneImport,
+        auteur: Option<&Utilisateur>,
+        options: &OptionsImport<'_>,
+    ) -> Resultat<bool> {
         let categorie_id = match &l.categorie {
             Some(c) => self.categorie_par_nom_ou_creer(c).await?,
             None => None,
@@ -346,6 +387,32 @@ impl Base {
                 Ok(true)
             }
             Some(p) => {
+                // Fusion : codes et champs du fichier s'ajoutent aux existants.
+                let (codes, champs) = if options.fusion {
+                    let codes = l.codes.map(|nouveaux| {
+                        let mut tous: Vec<String> =
+                            p.codes.iter().filter(|c| **c != p.code).cloned().collect();
+                        for c in nouveaux {
+                            if !tous.contains(&c) && c != p.code {
+                                tous.push(c);
+                            }
+                        }
+                        tous
+                    });
+                    let champs = l.champs.map(|nouveaux| {
+                        let mut tous = p.champs.clone();
+                        for c in nouveaux {
+                            match tous.iter_mut().find(|x| x.cle.eq_ignore_ascii_case(&c.cle)) {
+                                Some(x) => x.valeur = c.valeur,
+                                None => tous.push(c),
+                            }
+                        }
+                        tous
+                    });
+                    (codes, champs)
+                } else {
+                    (l.codes, l.champs)
+                };
                 // Les colonnes absentes ou vides conservent la valeur actuelle.
                 let nom = if l.nom.trim().is_empty() {
                     p.nom.clone()
@@ -356,7 +423,7 @@ impl Base {
                     p.id,
                     &DonneesProduit {
                         code: Some(p.code.clone()),
-                        codes_secondaires: l.codes,
+                        codes_secondaires: codes,
                         nom,
                         description: l.description.or(Some(p.description.clone())),
                         categorie_id: categorie_id.or(p.categorie_id),
@@ -365,19 +432,26 @@ impl Base {
                         quantite: None,
                         seuil_min: l.seuil.or(Some(p.seuil_min)),
                         prix_achat: l.prix.or(p.prix_achat),
-                        champs: l.champs,
+                        champs,
                     },
                 )
                 .await?;
                 if let Some(q) = l.quantite {
-                    if (q - p.quantite).abs() > 1e-9 {
+                    let demande = match options.mode {
+                        ModeQuantite::Remplacer if (q - p.quantite).abs() > 1e-9 => {
+                            Some((TypeMouvement::Inventaire, q))
+                        }
+                        ModeQuantite::Ajouter if q > 0.0 => Some((TypeMouvement::Entree, q)),
+                        _ => None,
+                    };
+                    if let Some((type_mouvement, quantite)) = demande {
                         self.enregistrer_mouvement(
                             p.id,
                             &DemandeMouvement {
-                                type_mouvement: TypeMouvement::Inventaire,
-                                quantite: q,
+                                type_mouvement,
+                                quantite,
                                 emplacement_id: None,
-                                note: Some("Import CSV".into()),
+                                note: Some(options.note.into()),
                             },
                             auteur,
                         )
@@ -428,19 +502,39 @@ impl Base {
     }
 }
 
-/// Données d'une ligne de CSV importée.
-struct LigneImport {
-    code: Option<String>,
-    nom: String,
-    description: Option<String>,
-    categorie: Option<String>,
-    emplacement: Option<String>,
-    unite: Option<String>,
-    quantite: Option<f64>,
-    seuil: Option<f64>,
-    prix: Option<f64>,
-    codes: Option<Vec<String>>,
-    champs: Option<Vec<Champ>>,
+/// Données d'une ligne importée (CSV ou assistant d'import).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct LigneImport {
+    pub code: Option<String>,
+    pub nom: String,
+    pub description: Option<String>,
+    pub categorie: Option<String>,
+    pub emplacement: Option<String>,
+    pub unite: Option<String>,
+    pub quantite: Option<f64>,
+    pub seuil: Option<f64>,
+    pub prix: Option<f64>,
+    pub codes: Option<Vec<String>>,
+    pub champs: Option<Vec<Champ>>,
+}
+
+/// Signification des quantités d'un fichier importé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeQuantite {
+    /// Le fichier donne le stock réel : la quantité remplace l'actuelle (inventaire).
+    Remplacer,
+    /// Le fichier donne des quantités reçues : elles s'ajoutent au stock (entrée).
+    Ajouter,
+}
+
+/// Options d'import d'une ligne.
+struct OptionsImport<'a> {
+    mode: ModeQuantite,
+    note: &'a str,
+    /// Vrai : codes secondaires et champs personnalisés s'ajoutent aux existants
+    /// au lieu de les remplacer.
+    fusion: bool,
 }
 
 /// Copie les tables de la base attachée `restauration` vers la base principale.

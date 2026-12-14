@@ -106,6 +106,16 @@ pub struct Interne {
     tentatives: Mutex<HashMap<i64, Tentatives>>,
     /// Appairages de scan à distance, indexés par leur jeton secret.
     appairages: Mutex<HashMap<String, Appairage>>,
+    /// Fichiers en cours d'import (assistant), indexés par un jeton.
+    imports: Mutex<HashMap<String, FichierImport>>,
+}
+
+/// Fichier lu par l'assistant d'import, gardé le temps de régler l'import.
+#[derive(Clone)]
+pub struct FichierImport {
+    pub nom: String,
+    pub feuilles: Arc<Vec<scantock_core::import_fichier::Feuille>>,
+    pub depuis: Instant,
 }
 
 /// État partagé (peu coûteux à cloner).
@@ -143,6 +153,7 @@ impl Etat {
             clients: AtomicUsize::new(0),
             tentatives: Mutex::new(HashMap::new()),
             appairages: Mutex::new(HashMap::new()),
+            imports: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -308,6 +319,58 @@ impl Etat {
     pub fn supprimer_appairage(&self, jeton: &str) {
         if let Ok(mut a) = self.appairages.lock() {
             a.remove(jeton);
+        }
+    }
+}
+
+/// Durée de conservation d'un fichier en cours d'import.
+const DUREE_IMPORT: Duration = Duration::from_secs(30 * 60);
+
+impl Etat {
+    /// Garde un fichier lu par l'assistant d'import ; renvoie son jeton.
+    pub fn garder_import(
+        &self,
+        nom: String,
+        feuilles: Vec<scantock_core::import_fichier::Feuille>,
+    ) -> String {
+        let jeton = hex::encode(rand::random::<[u8; 12]>());
+        if let Ok(mut m) = self.imports.lock() {
+            m.retain(|_, f| f.depuis.elapsed() < DUREE_IMPORT);
+            // Au plus quelques fichiers en mémoire.
+            while m.len() >= 8 {
+                let plus_ancien = m
+                    .iter()
+                    .min_by_key(|(_, f)| f.depuis)
+                    .map(|(k, _)| k.clone());
+                match plus_ancien {
+                    Some(k) => m.remove(&k),
+                    None => break,
+                };
+            }
+            m.insert(
+                jeton.clone(),
+                FichierImport {
+                    nom,
+                    feuilles: Arc::new(feuilles),
+                    depuis: Instant::now(),
+                },
+            );
+        }
+        jeton
+    }
+
+    /// Fichier en cours d'import.
+    pub fn fichier_import(&self, jeton: &str) -> Option<FichierImport> {
+        let m = self.imports.lock().ok()?;
+        m.get(jeton)
+            .filter(|f| f.depuis.elapsed() < DUREE_IMPORT)
+            .cloned()
+    }
+
+    /// Oublie un fichier importé.
+    pub fn oublier_import(&self, jeton: &str) {
+        if let Ok(mut m) = self.imports.lock() {
+            m.remove(jeton);
         }
     }
 }

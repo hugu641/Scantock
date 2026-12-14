@@ -15,6 +15,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - [Principe de fonctionnement](#-principe-de-fonctionnement)
 - [Installation](#-installation)
 - [Premier lancement](#-premier-lancement)
+- [Importer un stock existant](#-importer-un-stock-existant-excel-google-sheets)
 - [Scanner USB](#-scanner-usb)
 - [Configuration du serveur](#-configuration-du-serveur)
 - [Sauvegarde et restauration](#-sauvegarde-et-restauration)
@@ -37,6 +38,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 📊 Tableau de bord : nombre d'articles, ruptures, stock bas, derniers mouvements (valeur du stock en option).
 - 🧩 **Générique** : catégories et emplacements (créables directement depuis la fiche article), unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos, suivi des prix en option.
 - 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
+- 🧠 **Import intelligent** d'un stock existant depuis **Excel, LibreOffice, CSV ou Google Sheets** : l'assistant comprend tout seul le tableau.
 - 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
 - 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.
 - 🔒 HTTPS intégré (certificat auto-signé généré au premier lancement ou certificat personnalisé), auto-hébergé : vos données restent chez vous.
@@ -230,6 +232,22 @@ Configuration dans *Réglages › Alertes de stock bas* (administrateur) :
 
 Le bouton *Envoyer une alerte de test* vérifie la configuration.
 
+## 📥 Importer un stock existant (Excel, Google Sheets)
+
+*Stock › Importer* (ou *Réglages › Import / export*) accepte votre fichier **tel quel**, sans le remettre en forme :
+`.xlsx`, `.xls`, `.ods`, `.csv`, ou un **lien Google Sheets** (partagé « Tous les utilisateurs disposant du lien »).
+
+Un assistant analyse le fichier et vous montre ce qu'il a compris avant d'importer quoi que ce soit :
+
+- il trouve la bonne **feuille** et la **ligne des titres**, même s'il y a un titre ou des lignes vides au-dessus, et saute les lignes vides, les totaux et les titres répétés ;
+- il devine le **rôle de chaque colonne** (nom, code-barres, quantité, unité, catégorie, emplacement, seuil, prix, champ personnalisé…) à partir des titres en français, anglais, espagnol ou allemand (« Désignation », « Qté », « Réf. », « Famille », « SKU », « Bezeichnung »…) **et** du contenu (codes EAN valides, nombres, « 12 pcs », « 2,49 € », « Étagère A1 »…), avec un **degré de confiance** et une explication ;
+- il sépare les quantités et les unités (« 24 rouleaux » → 24, rouleau) ;
+- il signale les articles **nouveaux** et ceux **déjà en stock**, et propose si les quantités sont un **stock actuel** (remplacement) ou une **livraison** (ajout) d'après le titre de la colonne.
+
+Vous corrigez un rôle d'un clic si besoin, l'aperçu se met à jour, puis vous importez. Les écarts de stock sont enregistrés dans l'historique.
+
+> L'assistant fonctionne **entièrement sur votre serveur, sans Internet ni service d'IA externe** : vos données restent chez vous, même sur un vieux PC.
+
 ## 🔫 Scanner USB
 
 Les scanners de codes-barres USB (ou Bluetooth) se comportent comme un clavier : Scantock détecte la frappe très rapide terminée par *Entrée*, sur n'importe quelle page. Sur la page **Scanner**, le champ de saisie reste en permanence actif.
@@ -301,6 +319,8 @@ Authentification : `POST /connexion` avec `{"utilisateur_id": 1, "pin": "1234"}`
 | `GET` | `/tableau-de-bord` | Statistiques |
 | `GET` | `/export.csv`, `/export-mouvements.csv` | Exports CSV |
 | `POST` | `/import.csv` | Import CSV |
+| `POST` | `/import/fichier?nom=…`, `/import/lien` | Assistant d'import : envoi d'un classeur ou d'un lien, renvoie l'analyse |
+| `POST` | `/import/analyser`, `/import/appliquer` | Assistant d'import : corriger l'analyse, puis importer |
 | `GET` `POST` | `/backup`, `/restore` | Sauvegarde / restauration |
 | `GET` | `/connexion-info` | Adresses et empreinte du certificat |
 | `GET` | `/ws` | WebSocket temps réel |

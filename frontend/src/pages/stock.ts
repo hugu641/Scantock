@@ -75,6 +75,7 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
           resultats,
           vide(
             filtres.q || filtres.categorie_id || filtres.emplacement_id || filtres.stock_bas ? t("stock.aucun_resultat") : t("stock.vide"),
+            peut("utilisateur") ? boutonLien(t("import.bouton"), "import", "envoyer") : null,
             peut("utilisateur") ? boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire") : null,
           ),
         );
@@ -129,7 +130,8 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
         "div",
         { class: "entete-page" },
         h("h1", null, t("nav.stock")),
-        h("div", { class: "actions-page" }, peut("utilisateur") ? boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire") : null),
+        h("div", { class: "actions-page" }, peut("utilisateur") ? boutonLien(t("import.bouton"), "import", "envoyer") : null,
+            peut("utilisateur") ? boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire") : null),
       ),
       h(
         "div",

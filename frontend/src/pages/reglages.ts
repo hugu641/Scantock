@@ -6,6 +6,7 @@ import { fenetre, champ, confirmer, h, icone, liste, occupe, remplacer, toast, t
 import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
 import { dateHeure, t } from "../i18n";
 import type { Parametres } from "../main";
+import { allerA } from "../navigation";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
 import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut } from "../types";
@@ -397,6 +398,7 @@ function sectionEchanges(): HTMLElement {
     t("reglages.echanges"),
     "telecharger",
     h("p", { class: "discret petit" }, t("reglages.echanges_aide")),
+    peut("utilisateur") ? h("div", { class: "ligne wrap" }, h("button", { class: "btn btn-primaire", on: { click: () => allerA("import") } }, icone("envoyer"), t("import.bouton_reglages"))) : null,
     h("div", { class: "ligne wrap" }, exportProduits, exportMouvements, peut("utilisateur") ? importer : null, fichier),
     h("details", null, h("summary", null, t("reglages.format_csv")), h("p", { class: "petit" }, t("reglages.format_csv_detail")), h("pre", { class: "exemple" }, "code;nom;categorie;emplacement;unite;quantite;seuil_min;prix_achat\n3017620422003;Pâte à tartiner;Épicerie;Réserve;pièce;12;3;2,49")),
   );

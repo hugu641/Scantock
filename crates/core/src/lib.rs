@@ -6,6 +6,7 @@
 pub mod base;
 pub mod echanges;
 pub mod erreur;
+pub mod import_fichier;
 pub mod modeles;
 pub mod mouvements;
 pub mod produits;
@@ -17,3 +18,5 @@ pub use erreur::{Erreur, Resultat};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_import;

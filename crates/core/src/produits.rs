@@ -561,3 +561,13 @@ impl Base {
         Ok(ancienne)
     }
 }
+
+impl Base {
+    /// Tous les codes connus (pour signaler « nouveau » / « déjà en stock » à l'import).
+    pub async fn tous_les_codes(&self) -> Resultat<std::collections::HashSet<String>> {
+        let codes: Vec<String> = sqlx::query_scalar("SELECT code FROM codes_produit")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(codes.into_iter().collect())
+    }
+}

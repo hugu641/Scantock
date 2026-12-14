@@ -31,6 +31,7 @@ import { pageEtiquettes } from "./pages/etiquettes";
 import { pageReglages } from "./pages/reglages";
 import { pageUtilisateurs } from "./pages/utilisateurs";
 import { pageTelecommande } from "./pages/telecommande";
+import { pageImport } from "./pages/import";
 import { estNotreSession, marquerCodeDistant } from "./appairage";
 import { bip } from "./scanner";
 
@@ -52,6 +53,7 @@ const PAGES: Record<string, { page: Page; titre: string }> = {
   etiquettes: { page: pageEtiquettes, titre: "nav.etiquettes" },
   reglages: { page: pageReglages, titre: "nav.reglages" },
   utilisateurs: { page: pageUtilisateurs, titre: "nav.utilisateurs" },
+  import: { page: pageImport, titre: "import.titre" },
 };
 
 let nettoyagePage: (() => void) | void;

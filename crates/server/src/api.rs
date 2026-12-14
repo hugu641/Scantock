@@ -140,6 +140,14 @@ pub fn routes() -> Router<Etat> {
         .route("/export.csv", get(export_csv))
         .route("/export-mouvements.csv", get(export_mouvements_csv))
         .route("/import.csv", post(import_csv))
+        // Assistant d'import (Excel, LibreOffice, CSV, Google Sheets)
+        .route("/import/fichier", post(crate::import_assistant::fichier))
+        .route("/import/lien", post(crate::import_assistant::lien))
+        .route("/import/analyser", post(crate::import_assistant::analyser))
+        .route(
+            "/import/appliquer",
+            post(crate::import_assistant::appliquer),
+        )
         .route("/backup", get(sauvegarde))
         .route("/restore", post(restauration))
         .fallback(route_inconnue)
