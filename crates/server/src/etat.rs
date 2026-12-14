@@ -35,7 +35,13 @@ pub enum Evenement {
     /// Un téléphone vient d'ouvrir le lien de scan à distance d'un PC.
     TelephoneConnecte { session: String },
     /// Un code a été scanné par un téléphone appairé à un PC.
-    ScanDistant { session: String, code: String },
+    /// `appliquer` : vrai si le PC doit appliquer son action (ajouter, retirer…) ;
+    /// faux si l'action est choisie sur le téléphone (le PC affiche seulement la fiche).
+    ScanDistant {
+        session: String,
+        code: String,
+        appliquer: bool,
+    },
     /// Création d'un article inconnu : réservée par le « telephone » ou le « pc »,
     /// ou libérée (`ou` vide). Un seul des deux peut créer l'article.
     CreationDistante {

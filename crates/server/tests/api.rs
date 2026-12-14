@@ -713,3 +713,86 @@ async fn creation_depuis_le_telephone_ou_le_pc_jamais_les_deux() {
     .await;
     assert_eq!(s, StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn ajout_et_retrait_depuis_le_telephone() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let (_, p) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        Some(&j),
+        Some(json!({"code": "VIS-1", "nom": "Vis", "quantite": 10})),
+    )
+    .await;
+    let (_, v) = appel(&app, "POST", "/api/v1/scan-distant", Some(&j), None).await;
+    let url = format!(
+        "/api/v1/scan-distant/{}",
+        v["jeton"].as_str().expect("jeton")
+    );
+
+    // Le téléphone scanne en décidant lui-même de l'action.
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &format!("{url}/code"),
+        None,
+        Some(json!({"code": "VIS-1", "appliquer": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["produit"]["quantite"], 10.0);
+
+    let mvt = format!("{url}/produits/{}/mouvements", p["id"]);
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &mvt,
+        None,
+        Some(json!({"type": "sortie", "quantite": 3})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["produit"]["quantite"], 7.0);
+    let (_, v) = appel(
+        &app,
+        "POST",
+        &mvt,
+        None,
+        Some(json!({"type": "entree", "quantite": 5})),
+    )
+    .await;
+    assert_eq!(v["produit"]["quantite"], 12.0);
+    // Stock insuffisant : refusé avec un message clair.
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &mvt,
+        None,
+        Some(json!({"type": "sortie", "quantite": 50})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["code"], "stock_insuffisant");
+    // L'historique attribue les mouvements à l'utilisateur du PC.
+    let (_, m) = appel(
+        &app,
+        "GET",
+        "/api/v1/mouvements?type=sortie",
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(m["mouvements"][0]["utilisateur_nom"], "Admin");
+    // Lien inventé : refusé.
+    let (s, _) = appel(
+        &app,
+        "POST",
+        &format!("/api/v1/scan-distant/faux/produits/{}/mouvements", p["id"]),
+        None,
+        Some(json!({"type": "sortie", "quantite": 1})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

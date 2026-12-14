@@ -205,25 +205,29 @@ async function lancerApplication(): Promise<void> {
 
   // Scanner USB : un code scanné n'importe où ouvre la page Scanner.
   detacherClavier?.();
-  detacherClavier = ecouterScannerClavier(recevoirCode);
+  detacherClavier = ecouterScannerClavier((code) => recevoirCode(code));
   afficherRoute();
 }
 
 // --------------------------------------------------------------- Événements
 
 /** Code reçu d'un scanner USB ou d'un téléphone appairé : traité par la page Scanner. */
-function recevoirCode(code: string): void {
-  if (routeCourante().chemin[0] === "scanner") bus.emit("scan:code", code);
-  else allerA(`scanner?code=${encodeURIComponent(code)}`);
+/**
+ * `ficheSeulement` : le code vient du téléphone, qui choisit lui-même l'action
+ * (ajouter, retirer) ; le PC affiche la fiche sans appliquer son action.
+ */
+function recevoirCode(code: string, ficheSeulement = false): void {
+  if (routeCourante().chemin[0] === "scanner") bus.emit("scan:code", { code, ficheSeulement });
+  else allerA(`scanner?code=${encodeURIComponent(code)}${ficheSeulement ? "&fiche=1" : ""}`);
 }
 
 // Téléphone utilisé comme douchette : le code arrive par le temps réel.
 bus.on("ws:scan_distant", (d) => {
-  const { session, code } = d as { session: string; code: string };
+  const { session, code, appliquer } = d as { session: string; code: string; appliquer?: boolean };
   if (!estNotreSession(session) || !etat.utilisateur) return;
   bip(true);
   marquerCodeDistant(code);
-  recevoirCode(code);
+  recevoirCode(code, appliquer === false);
 });
 
 window.addEventListener("hashchange", afficherRoute);

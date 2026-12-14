@@ -84,6 +84,10 @@ pub fn routes() -> Router<Etat> {
             "/scan-distant/{jeton}/produits/{id}/photo",
             post(photo_distante),
         )
+        .route(
+            "/scan-distant/{jeton}/produits/{id}/mouvements",
+            post(mouvement_distant),
+        )
         // Session
         .route("/deconnexion", post(deconnexion))
         .route("/moi", get(moi))
@@ -348,7 +352,17 @@ async fn mouvement(
     JsonFr(d): JsonFr<DemandeMouvement>,
 ) -> ApiResultat<(StatusCode, Json<Value>)> {
     let u = auth.exiger(Role::Utilisateur)?;
-    let (m, p) = etat.base.enregistrer_mouvement(id, &d, Some(u)).await?;
+    appliquer_mouvement(&etat, id, &d, u).await
+}
+
+/// Enregistre un mouvement, déclenche l'alerte de stock bas et diffuse en direct.
+async fn appliquer_mouvement(
+    etat: &Etat,
+    id: i64,
+    d: &DemandeMouvement,
+    auteur: &Utilisateur,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    let (m, p) = etat.base.enregistrer_mouvement(id, d, Some(auteur)).await?;
     if crate::alertes::franchit_seuil(&p, m.stock_avant) {
         crate::alertes::alerter_stock_bas(etat.base.clone(), p.clone());
     }
@@ -912,6 +926,13 @@ async fn info_scan_distant(
 #[derive(Deserialize)]
 struct CodeDistant {
     code: String,
+    /// Faux : l'action est choisie sur le téléphone, le PC n'applique pas la sienne.
+    #[serde(default = "vrai")]
+    appliquer: bool,
+}
+
+fn vrai() -> bool {
+    true
 }
 
 /// Le téléphone envoie un code scanné au PC.
@@ -928,6 +949,7 @@ async fn envoyer_scan_distant(
     etat.diffuser(Evenement::ScanDistant {
         session: a.session,
         code: code.clone(),
+        appliquer: c.appliquer,
     });
     // Le téléphone affiche directement l'article (ou propose de le créer).
     let produit = etat.base.produit_par_code(&code).await?;
@@ -1068,4 +1090,18 @@ async fn arreter_scan_distant(
 ) -> StatusCode {
     etat.supprimer_appairage(&jeton);
     StatusCode::NO_CONTENT
+}
+
+/// Ajout / retrait décidé sur le téléphone (au nom de l'utilisateur du PC).
+async fn mouvement_distant(
+    State(etat): State<Etat>,
+    PathFr((jeton, id)): PathFr<(String, i64)>,
+    JsonFr(d): JsonFr<DemandeMouvement>,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    if !a.peut_creer {
+        return Err(Erreur::Interdit.into());
+    }
+    let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    appliquer_mouvement(&etat, id, &d, &auteur).await
 }

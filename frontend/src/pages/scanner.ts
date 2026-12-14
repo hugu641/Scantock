@@ -304,10 +304,16 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
 
   // ------------------------------------------------------------ Entrées
 
-  const traiter = async (brut: string): Promise<string | void> => {
+  const traiter = async (brut: string, ficheSeulement = false): Promise<string | void> => {
     const code = normaliserCode(brut);
     if (!code) return;
     saisie.value = "";
+    if (ficheSeulement && rafale) {
+      // Action choisie sur le téléphone : le PC n'applique pas la sienne.
+      const p = await chercher(code);
+      toast(p ? t("scan.choix_telephone", { nom: p.nom }) : t("scan.inconnu_sur_telephone", { code }), "info");
+      return;
+    }
     if (rafale) return traiterRafale(code);
     const p = await chercher(code);
     if (p) afficherProduit(p);
@@ -456,14 +462,17 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
 
   // Code transmis par la navigation (scanner USB utilisé depuis une autre page).
   const codeInitial = params.requete.get("code");
-  if (codeInitial) void traiter(codeInitial).catch(toastErreur);
+  if (codeInitial) void traiter(codeInitial, params.requete.get("fiche") === "1").catch(toastErreur);
   else if (params.requete.get("telephone") === "1") void ouvrirAppairage().catch(toastErreur);
   else if (params.requete.get("camera") === "1" && cameraDisponible()) lancerCamera();
   if (codeInitial || params.requete.has("camera") || params.requete.has("telephone")) history.replaceState(null, "", "#/scanner");
 
   // Mises à jour en direct du produit affiché (autre appareil).
   const desabonnements = [
-    bus.on("scan:code", (c) => void traiter(String(c)).catch(toastErreur)),
+    bus.on("scan:code", (c) => {
+      const { code, ficheSeulement } = c as { code: string; ficheSeulement?: boolean };
+      void traiter(code, ficheSeulement).catch(toastErreur);
+    }),
     bus.on("appairage", majBandeau),
     bus.on("ws:creation_distante", (d) => {
       const { session, code, ou } = d as { session: string; code: string; ou: "telephone" | "pc" | null };

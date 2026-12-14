@@ -30,6 +30,13 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   const zone = h("div", { class: "carte carte-etroite telecommande" });
   const resultat = h("div", { class: "resultat-telephone", "aria-live": "polite" });
   let info: InfoAppairage = { utilisateur: "", nom_entreprise: null, peut_creer: false };
+  /** Vrai : on choisit Ajouter / Retirer sur le téléphone ; faux : le PC applique son action. */
+  let choixTelephone = true;
+  try {
+    choixTelephone = localStorage.getItem("scantock:telephone:choix") !== "pc";
+  } catch {
+    /* stockage indisponible : valeur par défaut */
+  }
   /** Arrête le suivi en cours (attente d'une création sur le PC, mise à jour du stock). */
   let arreterSuivi: (() => void) | null = null;
   remplacer(racine, h("div", { class: "ecran-centre" }, h("div", null, zone)));
@@ -73,6 +80,7 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
 
   /** Fiche de l'article scanné. */
   const afficherProduit = (p: Produit, message?: string) => {
+    const avecActions = choixTelephone && info.peut_creer;
     const photo = p.photo
       ? h("img", { class: "photo-fiche", alt: "", src: urlApi(`${chemin}/photos/${encodeURIComponent(p.photo)}`) })
       : h("span", { class: "photo-fiche miniature-vide" }, icone("stock"));
@@ -93,6 +101,67 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
         h("div", { class: "fiche-stock" }, h("span", { class: "qte-grande" }, nombre(p.quantite)), h("span", { class: "unite" }, p.unite)),
       ),
       message ? h("p", { class: "message-envoi" }, "✓ ", message) : null,
+      avecActions ? actionsStock(p) : null,
+    );
+  };
+
+  /** Quantité + boutons Ajouter / Retirer, appliqués directement depuis le téléphone. */
+  const actionsStock = (p: Produit): HTMLElement => {
+    const qte = h("input", {
+      type: "number",
+      inputmode: "decimal",
+      min: "0",
+      step: "any",
+      class: "qte-saisie",
+      "aria-label": t("mouvement.quantite"),
+      props: { value: "1" },
+    });
+    const lire = () => {
+      const v = parseFloat(qte.value.replace(",", "."));
+      return Number.isFinite(v) && v > 0 ? v : 0;
+    };
+    const ajuster = (delta: number) => {
+      qte.value = String(Math.max(1, Math.round((lire() + delta) * 1000) / 1000));
+    };
+    const erreur = h("p", { class: "erreur centre", role: "alert" });
+    const appliquer = (type: "entree" | "sortie", bouton: HTMLButtonElement) =>
+      void occupe(bouton, async () => {
+        remplacer(erreur);
+        const q = lire();
+        if (q <= 0) {
+          remplacer(erreur, t("telecommande.quantite_invalide"));
+          return;
+        }
+        try {
+          const r = await api<{ produit: Produit }>("POST", `${chemin}/produits/${p.id}/mouvements`, { type, quantite: q });
+          bip(true);
+          afficherProduit(
+            r.produit,
+            t(type === "entree" ? "telecommande.ajoute" : "telecommande.retire", { n: nombre(q), stock: nombre(r.produit.quantite), unite: r.produit.unite }),
+          );
+        } catch (e) {
+          // Message affiché dans la fiche (stock insuffisant…), sans masquer les boutons.
+          bip(false);
+          remplacer(erreur, e instanceof Error ? e.message : String(e));
+        }
+      });
+    const ajouter: HTMLButtonElement = h("button", { class: "btn btn-mouvement btn-entree", type: "button" }, icone("plus"), h("span", null, t("scan.mode_ajouter")));
+    const retirer: HTMLButtonElement = h("button", { class: "btn btn-mouvement btn-sortie", type: "button" }, icone("moins"), h("span", null, t("scan.mode_retirer")));
+    ajouter.addEventListener("click", () => appliquer("entree", ajouter));
+    retirer.addEventListener("click", () => appliquer("sortie", retirer));
+    qte.addEventListener("focus", () => qte.select());
+    return h(
+      "div",
+      { class: "actions-telephone" },
+      h(
+        "div",
+        { class: "selecteur-qte" },
+        h("button", { class: "btn btn-rond", type: "button", "aria-label": t("mouvement.moins"), on: { click: () => ajuster(-1) } }, icone("moins")),
+        qte,
+        h("button", { class: "btn btn-rond", type: "button", "aria-label": t("mouvement.plus"), on: { click: () => ajuster(1) } }, icone("plus")),
+      ),
+      h("div", { class: "boutons-deux" }, retirer, ajouter),
+      erreur,
     );
   };
 
@@ -305,13 +374,16 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
     stopSuivi();
     let e: EtatCode;
     try {
-      e = await api<EtatCode>("POST", `${chemin}/code`, { code });
+      e = await api<EtatCode>("POST", `${chemin}/code`, { code, appliquer: !(choixTelephone && info.peut_creer) });
     } catch (err) {
       bip(false);
       if (err instanceof ErreurApi && err.code === "appairage_expire") return erreurFatale(err);
       throw err;
     }
-    if (e.produit) {
+    if (e.produit && choixTelephone && info.peut_creer) {
+      // L'utilisateur choisit Ajouter / Retirer sur la fiche.
+      afficherProduit(e.produit);
+    } else if (e.produit) {
       afficherProduit(e.produit, t("telecommande.envoye_pc"));
       // Le PC applique son action (ajout, retrait…) : on affiche le stock à jour.
       const avant = e.produit.quantite;
@@ -358,6 +430,21 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
     champCode.focus();
   };
 
+  /** Case : choisir l'action sur le téléphone, ou laisser le PC appliquer la sienne. */
+  const caseChoix = (): HTMLElement => {
+    const c = h("input", { type: "checkbox", props: { checked: choixTelephone } });
+    c.addEventListener("change", () => {
+      choixTelephone = c.checked;
+      try {
+        localStorage.setItem("scantock:telephone:choix", choixTelephone ? "telephone" : "pc");
+      } catch {
+        /* stockage indisponible */
+      }
+      remplacer(resultat);
+    });
+    return h("label", { class: "case choix-telephone" }, c, h("span", null, t("telecommande.choix_ici"), h("br"), h("small", { class: "discret" }, t("telecommande.choix_ici_aide"))));
+  };
+
   const afficherAccueil = () => {
     const camera = cameraDisponible();
     remplacer(
@@ -378,6 +465,7 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
           )
         : h("p", { class: "avertissement" }, t("scan.https_requis")),
       h("button", { class: "btn btn-large", on: { click: saisieManuelle } }, icone("modifier"), t("telecommande.saisie_manuelle")),
+      info.peut_creer ? caseChoix() : null,
       resultat,
     );
   };

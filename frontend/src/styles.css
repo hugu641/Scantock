@@ -2362,3 +2362,22 @@ pre.exemple {
 .actions.gauche {
   justify-content: flex-start;
 }
+
+.actions-telephone {
+  margin-top: 0.5rem;
+}
+
+.boutons-deux {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.choix-telephone {
+  align-items: flex-start;
+  font-size: 0.9rem;
+}
+
+.choix-telephone input {
+  margin-top: 0.15rem;
+}
