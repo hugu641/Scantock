@@ -102,7 +102,7 @@ Téléchargez l'`AppImage` (à rendre exécutable : `chmod +x Scantock*.AppImage
 
 ### Serveur Linux relié à GitHub, avec mise à jour automatique (recommandé)
 
-Une seule commande installe Git et Docker, clone ce dépôt dans `/opt/scantock`, lance Scantock (redémarrage automatique à l'allumage du PC) et active la **mise à jour automatique** : chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint), Scantock vérifie s'il existe une nouvelle version sur GitHub, la compile pendant que l'ancienne tourne, sauvegarde les données puis redémarre. Si la compilation échoue, rien ne change.
+Une seule commande installe Git et Docker, clone ce dépôt dans `/opt/scantock`, lance Scantock (redémarrage automatique à l'allumage du PC) et active la **mise à jour automatique** : toutes les 10 minutes, Scantock vérifie s'il existe une nouvelle version sur GitHub ; si oui, il la télécharge, la compile pendant que l'ancienne tourne, sauvegarde les données puis redémarre. Si la compilation échoue, rien ne change.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/hugu641/Scantock/main/scripts/installer-linux-git.sh | sudo bash
@@ -156,7 +156,7 @@ Puis ouvrez `http://localhost:8080` sur ce PC, ou `https://<ip-du-serveur>:8443`
 
 **Réglages** : ne modifiez pas `docker-compose.yml` (il est mis à jour par Git). Copiez `.env.exemple` en `.env` et indiquez-y l'adresse du PC pour le QR code des téléphones (`SCANTOCK_URL_PUBLIQUE=https://192.168.1.10:8443`). Git ne touche jamais au fichier `.env`.
 
-**Mise à jour automatique (Windows)** : double-cliquez sur `activer-mise-a-jour-auto.bat`. Chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint) et à chaque ouverture de session, Scantock vérifie s'il existe une nouvelle version sur GitHub. Si oui, il la compile pendant que l'ancienne continue de tourner, **sauvegarde le dossier `data`** dans `sauvegardes/` (les 5 dernières sont gardées), puis redémarre sur la nouvelle version et vérifie qu'il répond. Si la compilation échoue, rien ne change. Tout est noté dans `maj-auto.log`. Pour arrêter : `desactiver-mise-a-jour-auto.bat`.
+**Mise à jour automatique (Windows)** : double-cliquez sur `activer-mise-a-jour-auto.bat`. Toutes les 10 minutes (et à chaque ouverture de session), Scantock vérifie s'il existe une nouvelle version sur GitHub. Si oui, il la télécharge, la compile pendant que l'ancienne continue de tourner, **sauvegarde le dossier `data`** dans `sauvegardes/` (les 5 dernières sont gardées), puis redémarre sur la nouvelle version et vérifie qu'il répond. Si la compilation échoue, rien ne change (nouvel essai quelques heures plus tard). Tout est noté dans `maj-auto.log`. Pour arrêter : `desactiver-mise-a-jour-auto.bat`.
 
 **Depuis la page** : *Réglages › Mises à jour* (administrateur) indique si une nouvelle version est disponible sur GitHub ; le bouton *Mettre à jour maintenant* la fait installer par le programme de mise à jour du PC (sous Linux immédiatement, sous Windows dans les 2 minutes), puis la page se recharge sur la nouvelle version.
 

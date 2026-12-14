@@ -1,7 +1,8 @@
 ﻿# Active ou désactive la mise à jour automatique de Scantock (tâche planifiée Windows).
 #
-#   -Activer     : vérifie chaque nuit à 3 h (ou au démarrage suivant si le PC était
-#                  éteint) et 10 minutes après chaque ouverture de session.
+#   -Activer     : vérifie toutes les 10 minutes s'il existe une nouvelle version sur
+#                  GitHub et l'installe toute seule ; aussi chaque nuit à 3 h et à l'ouverture
+#                  de session.
 #   -Desactiver  : supprime la tâche planifiée.
 #
 # Appelé par activer-mise-a-jour-auto.bat et desactiver-mise-a-jour-auto.bat.
@@ -49,7 +50,7 @@ Register-ScheduledTask -TaskName $nomTache -Action $action -Trigger @($nuit, $se
     -Description 'Met à jour Scantock depuis GitHub (données sauvegardées avant chaque mise à jour).' | Out-Null
 
 # Seconde tâche, toutes les 2 minutes : prend en charge le bouton « Mettre à jour
-# maintenant » de la page Réglages (ne fait rien s'il n'y a pas de demande).
+# maintenant » de la page Réglages, et vérifie GitHub toutes les 10 minutes.
 # conhost --headless : aucune fenêtre ne s'affiche.
 $actionDemande = New-ScheduledTaskAction -Execute 'conhost.exe' `
     -Argument ('--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -SurDemande' -f $script) `
@@ -57,10 +58,10 @@ $actionDemande = New-ScheduledTaskAction -Execute 'conhost.exe' `
 $repetition = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 2)
 Register-ScheduledTask -TaskName $nomTacheDemande -Action $actionDemande -Trigger $repetition `
     -Settings $reglages -Principal $principal -Force `
-    -Description 'Prend en charge le bouton « Mettre à jour maintenant » de Scantock.' | Out-Null
+    -Description 'Vérifie les mises à jour de Scantock toutes les 10 minutes et prend en charge le bouton « Mettre à jour maintenant ».' | Out-Null
 
 Write-Host 'Mise à jour automatique activée :'
-Write-Host '  - chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint) ;'
-Write-Host "  - 10 minutes après l'ouverture de session ;"
+Write-Host "  - vérification toutes les 10 minutes : une nouvelle version est téléchargée et installée toute seule ;"
+Write-Host '  - aussi chaque nuit à 3 h et 10 minutes après l''ouverture de session ;'
 Write-Host '  - dans les 2 minutes après un clic sur « Mettre à jour maintenant » (Réglages).'
 Write-Host 'Journal : maj-auto.log dans le dossier de Scantock.'

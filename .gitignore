@@ -34,4 +34,6 @@ keystore.properties
 maj-auto.log
 .version-deployee
 .maj-en-cours
+.version-echouee
+.derniere-verification
 /sauvegardes/

@@ -1,5 +1,5 @@
 @echo off
-rem Active la mise à jour automatique de Scantock (chaque nuit à 3 h et à l'ouverture de session).
+rem Active la mise à jour automatique de Scantock (vérification toutes les 10 minutes).
 chcp 65001 >nul
 cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\windows\tache-planifiee.ps1" -Activer

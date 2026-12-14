@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mise à jour de Scantock (installation Docker + Git sous Linux).
 #
-# Lancé chaque nuit par la minuterie systemd « scantock-maj.timer »
+# Lancé toutes les 10 minutes par la minuterie systemd « scantock-maj.timer »
 # (créée par scripts/installer-linux-git.sh), ou à la main :
 #   sudo /opt/scantock/scripts/linux/mise-a-jour.sh [--forcer]
 #
@@ -18,6 +18,7 @@ RACINE="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$RACINE" || exit 1
 JOURNAL="$RACINE/maj-auto.log"
 VERSION="$RACINE/.version-deployee"
+ECHEC="$RACINE/.version-echouee"
 SAUVEGARDES="$RACINE/sauvegardes"
 forcer=""
 [ "${1:-}" = "--forcer" ] && forcer="oui"
@@ -29,6 +30,16 @@ noter() {
     echo "$ligne" >> "$JOURNAL"
     echo "$*"
     DERNIER="$*"
+}
+
+# Message de routine (vérification toutes les 10 min) : affiché et remonté à la page,
+# mais écrit dans le journal seulement s'il diffère de la dernière ligne (pas de doublons).
+signaler() {
+    DERNIER="$*"
+    echo "$*"
+    if [ "$(tail -n 1 "$JOURNAL" 2> /dev/null | cut -c22-)" != "$*" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S')  $*" >> "$JOURNAL"
+    fi
 }
 
 # Résultat lisible par la page Réglages › Mises à jour (data/.maj-resultat).
@@ -78,20 +89,47 @@ FIN
     systemctl daemon-reload && systemctl enable --now scantock-maj.path > /dev/null 2>&1 || true
 fi
 
+# Vérification toutes les 10 minutes (les anciennes installations vérifiaient chaque nuit).
+MINUTERIE=/etc/systemd/system/scantock-maj.timer
+if [ "$(id -u)" -eq 0 ] && [ -f "$MINUTERIE" ] && ! grep -q '^OnUnitActiveSec=10min' "$MINUTERIE"; then
+    cat > "$MINUTERIE" <<'FIN'
+[Unit]
+Description=Vérification des mises à jour de Scantock toutes les 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+FIN
+    systemctl daemon-reload && systemctl restart --no-block scantock-maj.timer > /dev/null 2>&1 || true
+    noter "Vérification automatique des mises à jour : toutes les 10 minutes."
+fi
+
 if ! docker info > /dev/null 2>&1; then
-    noter "Docker n'est pas démarré : mise à jour reportée."
+    signaler "Docker n'est pas démarré : mise à jour reportée."
     exit 0
 fi
 
 if ! git fetch --quiet origin main > /dev/null 2>&1; then
-    noter "GitHub injoignable (pas de connexion Internet ?) : mise à jour reportée."
+    signaler "GitHub injoignable (pas de connexion Internet ?) : mise à jour reportée."
     exit 0
 fi
 distante="$(git rev-parse origin/main)"
 deployee="$(cat "$VERSION" 2> /dev/null || true)"
 if [ "$distante" = "$deployee" ] && [ -z "$forcer" ]; then
-    noter "Déjà à jour (version ${distante:0:7})."
+    signaler "Déjà à jour (version ${distante:0:7})."
     exit 0
+fi
+# Une version dont la compilation a échoué n'est retentée qu'au bout de 6 heures
+# (ou avec --forcer) : inutile de recompiler toutes les 10 minutes sur un vieux PC.
+if [ -z "$forcer" ] && [ "$(cat "$ECHEC" 2> /dev/null)" = "$distante" ] \
+    && [ -n "$(find "$ECHEC" -mmin -360 2> /dev/null)" ]; then
+    signaler "La version ${distante:0:7} n'a pas pu être compilée : nouvel essai dans quelques heures (ou « mise-a-jour.sh --forcer »)."
+    exit 1
 fi
 noter "Nouvelle version ${distante:0:7} : $(git log -1 --format='%s' origin/main)"
 
@@ -105,6 +143,7 @@ noter "Compilation de la nouvelle version (peut être longue sur un vieux PC)…
 # La version compilée est inscrite dans le serveur (affichée dans Réglages).
 export SCANTOCK_COMMIT="$distante"
 if ! docker compose build > "$RACINE/.derniere-compilation.log" 2>&1; then
+    echo "$distante" > "$ECHEC"
     noter "ÉCHEC de la compilation : l'ancienne version reste en service (détails : .derniere-compilation.log)."
     exit 1
 fi
@@ -141,6 +180,7 @@ for _ in $(seq 1 30); do
     sleep 2
     if repond "$port"; then
         echo "$distante" > "$VERSION"
+        rm -f "$ECHEC"
         noter "Mise à jour terminée : Scantock tourne sur la version ${distante:0:7}."
         exit 0
     fi

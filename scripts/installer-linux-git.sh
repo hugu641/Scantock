@@ -10,8 +10,8 @@
 # Ce que fait le script :
 #   - installe Git et Docker si besoin ;
 #   - clone le dépôt dans /opt/scantock et lance Scantock (redémarre tout seul au boot) ;
-#   - chaque nuit à 3 h (ou au démarrage suivant si le PC était éteint), vérifie s'il
-#     existe une nouvelle version sur GitHub et met à jour (données sauvegardées avant).
+#   - toutes les 10 minutes, vérifie s'il existe une nouvelle version sur GitHub ;
+#     si oui, la télécharge et met à jour tout seul (données sauvegardées avant).
 #
 # Options :
 #   --borne [utilisateur]   Scantock en plein écran à l'ouverture de session
@@ -123,12 +123,12 @@ Nice=10
 EOF
 cat > /etc/systemd/system/scantock-maj.timer <<'EOF'
 [Unit]
-Description=Vérification quotidienne des mises à jour de Scantock
+Description=Vérification des mises à jour de Scantock toutes les 10 minutes
 
 [Timer]
-OnCalendar=*-*-* 03:00
-OnBootSec=10min
-RandomizedDelaySec=15min
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=30s
 Persistent=true
 
 [Install]
@@ -164,7 +164,7 @@ gras "  Sur ce PC :            http://localhost:8080"
 [ -n "$ip" ] && gras "  Depuis les téléphones : https://$ip:8443"
 echo
 echo "  Démarrage automatique à l'allumage du PC."
-echo "  Mise à jour automatique chaque nuit (données sauvegardées dans $DOSSIER/sauvegardes)."
+echo "  Mise à jour automatique : vérifiée toutes les 10 minutes (données sauvegardées dans $DOSSIER/sauvegardes)."
 echo "  Journal des mises à jour : $DOSSIER/maj-auto.log"
 echo "  Mettre à jour tout de suite : sudo $DOSSIER/scripts/linux/mise-a-jour.sh"
 echo "  Réglages : $DOSSIER/.env   ·   Désinstallation : relancez ce script avec --desinstaller"
