@@ -27,16 +27,17 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 
 ## ✨ Fonctionnalités
 
-- 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration.
+- 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration. Seul le code placé **dans le cadre** de visée est lu : pas d'erreur quand plusieurs étiquettes sont côte à côte.
 - 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
 - 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
 - 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*).
 - 🎓 **Visite guidée interactive** au premier lancement de chaque nouveau compte (bouton *Tuto* pour la revoir) et **[guide d'utilisation PDF](frontend/public/guide-scantock.pdf)** à imprimer, aussi disponible dans *Réglages › À propos*.
+- 💡 **Idées pour le développeur** : le bouton *Idée* (en haut de l'écran) permet à chacun de proposer une fonction, une amélioration ou de signaler un problème. L'administrateur les retrouve dans *Réglages › Suggestions*, suit leur avancement et les envoie au développeur en un clic (ticket GitHub pré-rempli).
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
 - 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`.
-- 🖨️ **Étiquettes** QR code ou Code128, en planches A4 ou sur imprimante d'étiquettes (formats configurables).
+- 🖨️ **Étiquettes** QR code ou Code128, en planches A4 ou sur imprimante d'étiquettes (formats configurables) : tri, regroupement par catégorie ou emplacement (une page par groupe), une étiquette par unité en stock, choix des pages à imprimer.
 - 🔔 **Alertes de stock bas sur les téléphones** (application gratuite ntfy) et/ou **par e-mail**, dès qu'un article passe sous son seuil.
 - 📊 Tableau de bord : nombre d'articles, ruptures, stock bas, derniers mouvements (valeur du stock en option).
 - 🧩 **Générique** : catégories et emplacements (créables directement depuis la fiche article), unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos, suivi des prix en option.

@@ -132,6 +132,11 @@ pub fn routes() -> Router<Etat> {
             put(modifier_utilisateur).delete(supprimer_utilisateur),
         )
         // Postes de scan : liens permanents à imprimer en QR code
+        .route("/suggestions", get(suggestions).post(creer_suggestion))
+        .route(
+            "/suggestions/{id}",
+            put(statut_suggestion).delete(supprimer_suggestion),
+        )
         .route("/postes-scan", get(postes_scan).post(creer_poste_scan))
         .route("/postes-scan/{id}", delete(supprimer_poste_scan))
         .route("/postes-scan/{id}/renouveler", post(renouveler_poste_scan))
@@ -173,6 +178,7 @@ async fn statut(State(etat): State<Etat>) -> ApiResultat<Json<Value>> {
         "application": "Scantock",
         "version": env!("CARGO_PKG_VERSION"),
         "commit": crate::maj::commit_compile(),
+        "depot": crate::maj::depot(),
         "initialise": !utilisateurs.is_empty(),
         "nom_entreprise": reglages.get("nom_entreprise"),
         "logo": reglages.get("logo"),
@@ -1220,6 +1226,67 @@ async fn supprimer_poste_scan(
     auth.exiger(Role::Admin)?;
     etat.base.supprimer_poste_scan(id).await?;
     etat.recharger_postes().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------ Suggestions
+
+/// L'administrateur voit toutes les suggestions ; les autres, seulement les leurs.
+async fn suggestions(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    let moi = auth.exiger(Role::Lecture)?;
+    let filtre = (moi.role < Role::Admin).then_some(moi.id);
+    Ok(Json(json!(etat.base.suggestions(filtre).await?)))
+}
+
+#[derive(Deserialize)]
+struct NouvelleSuggestion {
+    genre: String,
+    titre: String,
+    #[serde(default)]
+    description: String,
+}
+
+async fn creer_suggestion(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<NouvelleSuggestion>,
+) -> ApiResultat<(StatusCode, Json<Value>)> {
+    let moi = auth.exiger(Role::Lecture)?;
+    let s = etat
+        .base
+        .creer_suggestion(&d.genre, &d.titre, &d.description, moi.id)
+        .await?;
+    Ok((StatusCode::CREATED, Json(json!(s))))
+}
+
+#[derive(Deserialize)]
+struct StatutSuggestion {
+    statut: String,
+}
+
+async fn statut_suggestion(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<StatutSuggestion>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    Ok(Json(json!(
+        etat.base.statut_suggestion(id, &d.statut).await?
+    )))
+}
+
+async fn supprimer_suggestion(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+) -> ApiResultat<StatusCode> {
+    let moi = auth.exiger(Role::Lecture)?;
+    // Chacun peut retirer sa propre suggestion ; l'administrateur, toutes.
+    if moi.role < Role::Admin && etat.base.suggestion(id).await?.auteur_id != Some(moi.id) {
+        auth.exiger(Role::Admin)?;
+    }
+    etat.base.supprimer_suggestion(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

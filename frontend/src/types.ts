@@ -99,6 +99,8 @@ export interface TableauDeBord {
 export interface Statut {
   application: string;
   version: string;
+  commit?: string;
+  depot?: string;
   initialise: boolean;
   nom_entreprise: string | null;
   logo: string | null;

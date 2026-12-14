@@ -7,6 +7,7 @@ import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
 import { dateHeure, t } from "../i18n";
 import type { Parametres } from "../main";
 import { allerA } from "../navigation";
+import { sectionSuggestions } from "../suggestions";
 import { lancerTutoriel, ouvrirGuidePdf } from "../tutoriel";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
@@ -776,6 +777,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         peut("admin") ? sectionSauvegarde() : null,
         peut("admin") && !estTauri ? sectionMisesAJour() : null,
         estTauri ? sectionApplication() : null,
+        sectionSuggestions(),
         sectionAPropos(),
       ),
     ),

@@ -149,6 +149,8 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
   return new Promise<void>((resoudre) => {
     const video = h("video", { class: "scan-flux", playsinline: true, muted: true, autoplay: true });
     const message = h("div", { class: "scan-message" }, t("scan.visez"));
+    // Cadre de visée : seuls les codes placés dedans sont lus.
+    const viseur = h("div", { class: "scan-viseur", "aria-hidden": "true" });
     const compteur = h("div", { class: "scan-compteur" });
     const controles = h("div", { class: "scan-controles" });
     let nbLus = 0;
@@ -182,7 +184,7 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
         h("strong", null, options.titre ?? (options.rafale ? t("scan.titre_rafale") : t("scan.titre"))),
         h("button", { class: "btn-icone clair", "aria-label": t("commun.fermer"), on: { click: fermer } }, icone("fermer")),
       ),
-      h("div", { class: "scan-video" }, video, h("div", { class: "scan-viseur", "aria-hidden": "true" })),
+      h("div", { class: "scan-video" }, video, viseur),
       h(
         "div",
         { class: "scan-pied" },
@@ -279,7 +281,7 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
           return;
         }
         camera = cam;
-        arreterAnalyse = analyser(video, detecteur, (c) => void surLecture(c));
+        arreterAnalyse = analyser(video, detecteur, (c) => void surLecture(c), viseur);
         void majControles();
       } catch (e) {
         remplacer(message, t("scan.camera_impossible", { detail: String((e as Error)?.message ?? e) }));

@@ -11,7 +11,7 @@ interface Detection {
 }
 
 interface Detecteur {
-  detect(source: HTMLVideoElement): Promise<Detection[]>;
+  detect(source: HTMLVideoElement | HTMLCanvasElement): Promise<Detection[]>;
 }
 
 /** Formats recherchés : QR codes et codes-barres usuels du commerce et de l'industrie. */
@@ -159,18 +159,72 @@ export async function zoomer(camera: Camera, valeur: number): Promise<void> {
   await camera.piste.applyConstraints({ advanced: [{ zoom: valeur } as MediaTrackConstraintSet] });
 }
 
+/** Partie de l'image vidéo (en pixels de la caméra) correspondant au cadre affiché. */
+interface Rectangle {
+  x: number;
+  y: number;
+  l: number;
+  h: number;
+}
+
+/**
+ * Convertit le cadre de visée (affiché par-dessus la vidéo) en zone de l'image de la
+ * caméra, en tenant compte du recadrage `object-fit: cover`. `null` si impossible.
+ */
+export function zoneDuCadre(video: HTMLVideoElement, cadre: HTMLElement): Rectangle | null {
+  const vl = video.videoWidth;
+  const vh = video.videoHeight;
+  const rv = video.getBoundingClientRect();
+  const rc = cadre.getBoundingClientRect();
+  if (!vl || !vh || !rv.width || !rv.height || !rc.width || !rc.height) return null;
+  // Taille de l'image affichée (recadrée pour remplir l'élément vidéo).
+  const echelle = Math.max(rv.width / vl, rv.height / vh);
+  const decalageX = (rv.width - vl * echelle) / 2;
+  const decalageY = (rv.height - vh * echelle) / 2;
+  // Petite marge (4 %) pour ne pas rater un code posé tout au bord du cadre.
+  const marge = 0.04 * Math.min(rc.width, rc.height);
+  const x1 = Math.max(0, (rc.left - marge - rv.left - decalageX) / echelle);
+  const y1 = Math.max(0, (rc.top - marge - rv.top - decalageY) / echelle);
+  const x2 = Math.min(vl, (rc.right + marge - rv.left - decalageX) / echelle);
+  const y2 = Math.min(vh, (rc.bottom + marge - rv.top - decalageY) / echelle);
+  if (x2 - x1 < 16 || y2 - y1 < 16) return null;
+  return { x: Math.round(x1), y: Math.round(y1), l: Math.round(x2 - x1), h: Math.round(y2 - y1) };
+}
+
 /**
  * Analyse la vidéo en continu et appelle `surCode` à chaque code lu.
+ * Si `cadre` est fourni, seule la partie de l'image située dans ce cadre est
+ * analysée : un code visible ailleurs à l'écran est ignoré.
  * Renvoie une fonction d'arrêt.
  */
-export function analyser(video: HTMLVideoElement, detecteur: Detecteur, surCode: (code: string) => void): () => void {
+export function analyser(
+  video: HTMLVideoElement,
+  detecteur: Detecteur,
+  surCode: (code: string) => void,
+  cadre?: HTMLElement,
+): () => void {
   let actif = true;
+  const toile = document.createElement("canvas");
+  const contexte = toile.getContext("2d", { willReadFrequently: true });
+  /** Image à analyser : l'intérieur du cadre, ou toute la vidéo. */
+  const source = (): HTMLVideoElement | HTMLCanvasElement | null => {
+    if (!cadre || !contexte) return video;
+    const z = zoneDuCadre(video, cadre);
+    if (!z) return null;
+    if (toile.width !== z.l || toile.height !== z.h) {
+      toile.width = z.l;
+      toile.height = z.h;
+    }
+    contexte.drawImage(video, z.x, z.y, z.l, z.h, 0, 0, z.l, z.h);
+    return toile;
+  };
   const boucle = async () => {
     while (actif) {
       const debut = performance.now();
       if (video.readyState >= 2 && video.videoWidth > 0) {
         try {
-          const resultats = await detecteur.detect(video);
+          const image = source();
+          const resultats = image ? await detecteur.detect(image) : [];
           const valeur = resultats.find((r) => r.rawValue)?.rawValue;
           if (valeur && actif) surCode(valeur);
         } catch {
