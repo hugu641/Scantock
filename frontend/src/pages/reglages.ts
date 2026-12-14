@@ -7,6 +7,7 @@ import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
 import { dateHeure, t } from "../i18n";
 import type { Parametres } from "../main";
 import { allerA } from "../navigation";
+import { lancerTutoriel, ouvrirGuidePdf } from "../tutoriel";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
 import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut, Utilisateur } from "../types";
@@ -743,6 +744,12 @@ function sectionAPropos(): HTMLElement {
     t("reglages.a_propos"),
     "stock",
     h("p", null, t("reglages.a_propos_texte")),
+    h(
+      "div",
+      { class: "ligne wrap" },
+      h("button", { class: "btn btn-primaire", type: "button", on: { click: () => lancerTutoriel() } }, icone("aide"), t("tuto.revoir_bouton")),
+      h("button", { class: "btn", type: "button", on: { click: ouvrirGuidePdf } }, icone("telecharger"), t("tuto.guide_pdf")),
+    ),
     zone,
     h("a", { href: "https://github.com/hugu641/Scantock", target: "_blank", rel: "noopener noreferrer", class: "lien" }, "github.com/hugu641/Scantock"),
   );

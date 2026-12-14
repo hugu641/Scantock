@@ -1053,3 +1053,27 @@ async fn poste_de_scan_permanent() {
     let (_, v) = appel(&app2, "GET", "/api/v1/postes-scan", Some(&j), None).await;
     assert_eq!(v, json!([]));
 }
+
+#[tokio::test]
+async fn tutoriel_nouveaux_comptes() {
+    let app = app().await;
+    let j = installer(&app).await;
+    // Le premier compte (nouveau) doit voir le tutoriel.
+    let (s, v) = appel(&app, "GET", "/api/v1/moi/tutoriel", Some(&j), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["vu"], false);
+    let (s, _) = appel(
+        &app,
+        "PUT",
+        "/api/v1/moi/tutoriel",
+        Some(&j),
+        Some(json!({"vu": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, v) = appel(&app, "GET", "/api/v1/moi/tutoriel", Some(&j), None).await;
+    assert_eq!(v["vu"], true);
+    // Sans session : refusé.
+    let (s, _) = appel(&app, "GET", "/api/v1/moi/tutoriel", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}

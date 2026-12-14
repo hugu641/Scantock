@@ -45,6 +45,7 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
     type: "text",
     class: "saisie-scan",
     "data-scan": "1",
+    "data-tuto": "saisie",
     autocomplete: "off",
     autocapitalize: "off",
     spellcheck: "false",
@@ -342,7 +343,7 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
 
   const selecteurMode = h(
     "div",
-    { class: "segments modes-scan", role: "tablist", "aria-label": t("scan.a_chaque_scan") },
+    { class: "segments modes-scan", "data-tuto": "modes", role: "tablist", "aria-label": t("scan.a_chaque_scan") },
     (
       [
         { v: "fiche", l: t("scan.mode_fiche"), i: "recherche" },
@@ -409,13 +410,13 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
   const surPC = estOrdinateur();
   const boutonTelephone = h(
     "button",
-    { class: `btn ${surPC ? "btn-primaire btn-geant" : ""}`, on: { click: () => void ouvrirAppairage().catch(toastErreur) } },
+    { class: `btn ${surPC ? "btn-primaire btn-geant" : ""}`, "data-tuto": "telephone", on: { click: () => void ouvrirAppairage().catch(toastErreur) } },
     icone("qr"),
     t("scan.avec_telephone"),
   );
   const boutonCamera = h(
     "button",
-    { class: `btn ${surPC ? "" : "btn-primaire btn-geant"}`, on: { click: lancerCamera }, disabled: !cameraDisponible() },
+    { class: `btn ${surPC ? "" : "btn-primaire btn-geant"}`, "data-tuto": "camera", on: { click: lancerCamera }, disabled: !cameraDisponible() },
     icone("camera"),
     surPC ? t("scan.webcam") : t("scan.ouvrir_camera"),
   );

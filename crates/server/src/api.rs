@@ -92,6 +92,7 @@ pub fn routes() -> Router<Etat> {
         // Session
         .route("/deconnexion", post(deconnexion))
         .route("/moi", get(moi))
+        .route("/moi/tutoriel", get(tutoriel).put(marquer_tutoriel))
         .route("/connexion-info", get(connexion_info))
         .route("/tableau-de-bord", get(tableau_de_bord))
         // Produits
@@ -262,6 +263,25 @@ async fn deconnexion(
 
 async fn moi(Auth(u): Auth) -> Json<Utilisateur> {
     Json(u)
+}
+
+/// Le tutoriel interactif doit-il se lancer (nouveau compte) ?
+async fn tutoriel(State(etat): State<Etat>, Auth(u): Auth) -> ApiResultat<Json<Value>> {
+    Ok(Json(json!({ "vu": etat.base.tutoriel_vu(u.id).await? })))
+}
+
+#[derive(Deserialize)]
+struct EtatTutoriel {
+    vu: bool,
+}
+
+async fn marquer_tutoriel(
+    State(etat): State<Etat>,
+    Auth(u): Auth,
+    JsonFr(d): JsonFr<EtatTutoriel>,
+) -> ApiResultat<StatusCode> {
+    etat.base.marquer_tutoriel(u.id, d.vu).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn connexion_info(State(etat): State<Etat>, _auth: Auth) -> Json<Value> {

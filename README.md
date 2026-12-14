@@ -31,6 +31,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
 - 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
 - 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*).
+- 🎓 **Visite guidée interactive** au premier lancement de chaque nouveau compte (bouton *Tuto* pour la revoir) et **[guide d'utilisation PDF](frontend/public/guide-scantock.pdf)** à imprimer, aussi disponible dans *Réglages › À propos*.
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
@@ -203,6 +204,9 @@ WantedBy=multi-user.target
 </details>
 
 ## 🏁 Premier lancement
+
+> 📘 **Guide d'utilisation complet (PDF, 17 pages, avec captures)** : [`frontend/public/guide-scantock.pdf`](frontend/public/guide-scantock.pdf). Il est aussi servi par l'application (*Réglages › À propos › Guide d'utilisation*). Pour le régénérer après une modification de l'interface : voir [`docs/guide/generer.js`](docs/guide/generer.js).
+
 
 1. **Choisissez le mode** (application uniquement) :
    - **Héberger le stock ici (mode serveur)** sur le PC principal ;

@@ -32,6 +32,7 @@ import { pageReglages } from "./pages/reglages";
 import { pageUtilisateurs } from "./pages/utilisateurs";
 import { pageTelecommande } from "./pages/telecommande";
 import { pageImport } from "./pages/import";
+import { fermerTutoriel, lancerTutoriel, tutorielSiNouveau } from "./tutoriel";
 import { estNotreSession, marquerCodeDistant } from "./appairage";
 import { bip } from "./scanner";
 
@@ -173,6 +174,12 @@ function entete(): HTMLElement {
     { class: "entete" },
     h("a", { href: "#/", class: "marque-lien" }, titre),
     indicateurConnexion(),
+    h(
+      "button",
+      { class: "btn btn-petit bouton-tuto", type: "button", "data-tuto": "bouton-tuto", title: t("tuto.bouton_titre"), on: { click: () => lancerTutoriel() } },
+      icone("aide"),
+      h("span", null, t("tuto.bouton")),
+    ),
     h("span", { class: "utilisateur-courant", title: etat.utilisateur?.role ?? "" }, etat.utilisateur?.nom ?? ""),
   );
 }
@@ -209,6 +216,8 @@ async function lancerApplication(): Promise<void> {
   detacherClavier?.();
   detacherClavier = ecouterScannerClavier((code) => recevoirCode(code));
   afficherRoute();
+  // Nouveau compte : visite guidée automatique.
+  void tutorielSiNouveau();
 }
 
 // --------------------------------------------------------------- Événements
@@ -260,6 +269,7 @@ quandDeconnecte(() => {
 
 /** Déconnexion volontaire. */
 export async function deconnecter(): Promise<void> {
+  fermerTutoriel();
   try {
     await api("POST", "/deconnexion");
   } catch {

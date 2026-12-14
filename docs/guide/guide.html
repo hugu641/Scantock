@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Scantock — Guide d'utilisation</title>
+<style>
+  :root { --vert: #0f766e; --vert-clair: #ccfbf1; --texte: #0f172a; --gris: #475569; --bord: #dbe2e8; }
+  * { box-sizing: border-box; }
+  body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; color: var(--texte); font-size: 10.5pt; line-height: 1.5; margin: 0; }
+  h1, h2, h3 { line-height: 1.2; }
+  h2 { font-size: 19pt; color: var(--vert); margin: 0 0 4mm; padding-bottom: 2mm; border-bottom: 2px solid var(--vert-clair); }
+  h3 { font-size: 12.5pt; margin: 5mm 0 2mm; }
+  p { margin: 0 0 2.5mm; }
+  ul, ol { margin: 0 0 3mm; padding-left: 6mm; }
+  li { margin-bottom: 1mm; }
+  section { break-before: page; }
+  figure { margin: 3mm 0 4mm; text-align: center; break-inside: avoid; }
+  figure img { max-width: 100%; max-height: 105mm; border: 1px solid var(--bord); border-radius: 3mm; }
+  figure.petite img { max-height: 80mm; }
+  figure.reduite img { max-height: 68mm; }
+  figure.telephone img { max-height: 125mm; }
+  figcaption { font-size: 8.5pt; color: var(--gris); margin-top: 1.5mm; }
+  .astuce, .attention { border-radius: 3mm; padding: 3mm 4mm; margin: 3mm 0; break-inside: avoid; }
+  .astuce { background: #f0fdfa; border-left: 4px solid var(--vert); }
+  .attention { background: #fff7ed; border-left: 4px solid #ea580c; }
+  .astuce strong:first-child, .attention strong:first-child { display: block; margin-bottom: 1mm; }
+  .bouton { display: inline-block; background: var(--vert); color: #fff; border-radius: 2mm; padding: 0 2mm; font-weight: 600; font-size: 9.5pt; white-space: nowrap; }
+  .chemin { font-weight: 600; white-space: nowrap; }
+  code { font-family: "JetBrains Mono", ui-monospace, monospace; background: #f1f5f9; border-radius: 1mm; padding: 0 1mm; font-size: 9pt; }
+  table { border-collapse: collapse; width: 100%; margin: 2mm 0 4mm; font-size: 9.5pt; break-inside: avoid; }
+  th, td { border: 1px solid var(--bord); padding: 1.5mm 2.5mm; text-align: left; vertical-align: top; }
+  th { background: #f8fafc; }
+  .deux { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; align-items: start; }
+  .etapes { counter-reset: e; list-style: none; padding: 0; }
+  .etapes > li { counter-increment: e; position: relative; padding-left: 9mm; margin-bottom: 2.5mm; }
+  .etapes > li::before { content: counter(e); position: absolute; left: 0; top: 0; width: 6mm; height: 6mm; border-radius: 50%; background: var(--vert); color: #fff; font-weight: 700; font-size: 9pt; display: flex; align-items: center; justify-content: center; }
+
+  /* Couverture */
+  .couverture { height: 255mm; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; break-before: auto; }
+  .logo { width: 34mm; height: 34mm; border-radius: 8mm; background: var(--vert); display: flex; align-items: center; justify-content: center; margin-bottom: 8mm; }
+  .couverture h1 { font-size: 40pt; margin: 0; color: var(--vert); }
+  .couverture .sous-titre { font-size: 17pt; margin: 3mm 0 12mm; color: var(--gris); }
+  .couverture .resume { max-width: 130mm; font-size: 11.5pt; }
+  .couverture .pied { margin-top: 18mm; font-size: 9pt; color: var(--gris); }
+
+  /* Sommaire */
+  .sommaire ol { font-size: 12pt; line-height: 2; padding-left: 8mm; }
+  .sommaire a { color: var(--texte); text-decoration: none; }
+</style>
+</head>
+<body>
+
+<div class="couverture">
+  <div class="logo">
+    <svg width="20mm" height="20mm" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"/></svg>
+  </div>
+  <h1>Scantock</h1>
+  <div class="sous-titre">Guide d'utilisation</div>
+  <p class="resume">Gérez votre stock en scannant : avec une douchette, un téléphone ou une webcam. Ce guide vous accompagne pas à pas, de la première connexion aux sauvegardes.</p>
+  <p class="pied">Logiciel libre (licence MIT) — github.com/hugu641/Scantock<br>Les captures d'écran montrent une entreprise fictive, « Atelier Martin ».</p>
+</div>
+
+<section class="sommaire">
+  <h2>Sommaire</h2>
+  <ol>
+    <li><a href="#principe">Comment fonctionne Scantock</a></li>
+    <li><a href="#connexion">Se connecter</a></li>
+    <li><a href="#accueil">L'accueil</a></li>
+    <li><a href="#stock">Le stock et les articles</a></li>
+    <li><a href="#scanner">Scanner sur le PC</a></li>
+    <li><a href="#telephone">Le téléphone comme douchette</a></li>
+    <li><a href="#postes">Les postes de scan (QR permanent)</a></li>
+    <li><a href="#import">Importer un fichier Excel ou Google Sheets</a></li>
+    <li><a href="#historique">L'historique</a></li>
+    <li><a href="#etiquettes">Les étiquettes</a></li>
+    <li><a href="#alertes">Les alertes de stock bas</a></li>
+    <li><a href="#utilisateurs">Utilisateurs et rôles</a></li>
+    <li><a href="#sauvegardes">Sauvegardes et mises à jour</a></li>
+    <li><a href="#depannage">Dépannage</a></li>
+  </ol>
+  <div class="astuce"><strong>Visite guidée dans l'application</strong>Chaque nouveau compte découvre Scantock grâce à une visite interactive qui se lance automatiquement. Pour la revoir : bouton <span class="bouton">? Tuto</span> en haut de l'écran, ou <span class="chemin">Réglages › À propos</span>.</div>
+</section>
+
+<section id="principe">
+  <h2>1. Comment fonctionne Scantock</h2>
+  <p>Scantock tourne sur <strong>un ordinateur « serveur »</strong> (un PC Windows avec Docker, un vieux PC sous Linux…) qui garde la base de données. Tous les autres appareils de l'entreprise — PC, téléphones, tablettes — s'y connectent <strong>par le réseau local</strong>, avec un simple navigateur web ou l'application Scantock.</p>
+  <ul>
+    <li>Tout se met à jour <strong>en direct</strong> sur tous les écrans : un retrait fait sur un téléphone apparaît immédiatement sur le PC.</li>
+    <li>Rien ne part sur Internet : vos données restent chez vous.</li>
+    <li>Un article est identifié par son <strong>code-barres</strong> (EAN du fabricant) ou par un <strong>QR code</strong> que Scantock génère et imprime pour vous.</li>
+  </ul>
+  <h3>L'adresse du serveur</h3>
+  <p>Elle s'affiche au démarrage du serveur et dans <span class="chemin">Réglages › Connexion des appareils</span> (avec un QR code). Elle ressemble à :</p>
+  <p style="text-align:center;font-size:13pt"><code>https://192.168.1.25:8443</code></p>
+  <div class="attention"><strong>N'oubliez pas le port</strong>Tapez toujours l'adresse <em>complète</em>, avec <code>:8443</code> (ou <code>http://…:8080</code> sur le PC). Sans le numéro de port, le navigateur affiche « connexion refusée ».</div>
+  <h3>Les trois façons de scanner</h3>
+  <table>
+    <tr><th>Matériel</th><th>Pour qui</th><th>Comment</th></tr>
+    <tr><td>Douchette USB</td><td>Poste fixe au comptoir</td><td>Branchez-la : elle fonctionne partout dans Scantock, sans réglage.</td></tr>
+    <tr><td>Téléphone</td><td>Dans l'entrepôt, sur le terrain</td><td>Caméra du téléphone, seul ou relié à un PC (chapitres 6 et 7).</td></tr>
+    <tr><td>Webcam</td><td>Dépannage</td><td>Bouton <span class="bouton">Utiliser la webcam</span> de la page Scanner.</td></tr>
+  </table>
+</section>
+
+<section id="connexion">
+  <h2>2. Se connecter</h2>
+  <div class="deux">
+    <div>
+      <ol class="etapes">
+        <li>Ouvrez l'adresse du serveur dans le navigateur (ou l'application Scantock).</li>
+        <li>Touchez <strong>votre nom</strong>.</li>
+        <li>Tapez votre <strong>code PIN</strong> (4 à 8 chiffres) et validez.</li>
+      </ol>
+      <p>La session reste ouverte 30 jours sur cet appareil. <span class="chemin">Déconnexion</span> se trouve en bas du menu (menu <span class="chemin">Plus</span> sur téléphone).</p>
+      <div class="astuce"><strong>Premier lancement</strong>La toute première fois, Scantock demande de créer le compte administrateur (nom, PIN, nom de l'entreprise). Ensuite, l'administrateur crée un compte par personne (chapitre 12).</div>
+    </div>
+    <figure class="petite"><img src="images/connexion.jpg" alt=""><figcaption>Choix de l'utilisateur, puis code PIN</figcaption></figure>
+  </div>
+  <h3>« Votre connexion n'est pas privée » ?</h3>
+  <p>C'est normal la première fois : le serveur utilise son propre certificat de sécurité (il n'est pas sur Internet). Choisissez <strong>Paramètres avancés › Continuer vers le site</strong>. Le chiffrement est bien actif ; cet avertissement n'apparaît qu'une fois par appareil. Le HTTPS est indispensable pour que la caméra des téléphones fonctionne.</p>
+  <h3>La visite guidée</h3>
+  <p>À la première connexion d'un compte, une visite interactive se lance : l'élément expliqué est mis en lumière et, à certaines étapes, c'est à vous de cliquer dessus. <span class="bouton">Passer le tuto</span> ou la touche <code>Échap</code> l'arrêtent ; le bouton <span class="bouton">? Tuto</span> la relance.</p>
+  <figure class="reduite"><img src="images/tutoriel.jpg" alt=""><figcaption>La visite guidée : « Cliquez sur l'élément en surbrillance pour continuer »</figcaption></figure>
+</section>
+
+<section id="accueil">
+  <h2>3. L'accueil</h2>
+  <figure><img src="images/accueil.jpg" alt=""><figcaption>Le tableau de bord</figcaption></figure>
+  <ul>
+    <li><strong>Scanner un article</strong> : le raccourci le plus rapide (sur PC il affiche le QR pour scanner avec votre téléphone, sur téléphone il ouvre la caméra).</li>
+    <li><strong>Les tuiles</strong> : nombre d'articles, articles en <strong>stock bas</strong> (sous leur seuil), <strong>ruptures</strong> (stock à zéro) et mouvements du jour. Cliquez sur une tuile pour voir la liste.</li>
+    <li><strong>Alertes de stock</strong> : les articles à recommander.</li>
+    <li><strong>Derniers mouvements</strong> : qui a ajouté ou retiré quoi, et quand.</li>
+  </ul>
+  <div class="astuce"><strong>Valeur du stock</strong>Si vous suivez les prix d'achat (<span class="chemin">Réglages › Entreprise › Suivre les prix</span>), une tuile affiche aussi la valeur totale du stock. C'est désactivé par défaut.</div>
+</section>
+
+<section id="stock">
+  <h2>4. Le stock et les articles</h2>
+  <figure class="reduite"><img src="images/stock.jpg" alt=""><figcaption>La liste du stock : les articles en stock bas et en rupture sont signalés en couleur</figcaption></figure>
+  <h3>Trouver un article</h3>
+  <p>Tapez un nom ou un code dans la recherche — ou scannez directement le code-barres avec la douchette. Les filtres trient par <strong>catégorie</strong>, <strong>emplacement</strong> ou <strong>stock bas uniquement</strong>. Cliquez sur un article pour ouvrir sa fiche : stock, historique de l'article, et boutons d'entrée, de sortie, d'inventaire et de déplacement vers un autre emplacement.</p>
+  <h3>Créer un article</h3>
+  <div class="deux">
+    <ol class="etapes">
+      <li><span class="chemin">Stock › Nouveau produit</span> (ou scannez un code inconnu : Scantock propose de le créer).</li>
+      <li><strong>Nom</strong> et <strong>code</strong> : scannez le code-barres du fabricant, ou laissez vide / <span class="bouton">Générer</span> pour un code interne à imprimer en étiquette.</li>
+      <li><strong>Catégorie</strong> et <strong>emplacement</strong> : choisissez-en un, ou créez-le avec le <strong>+</strong>.</li>
+      <li><strong>Quantité initiale</strong>, <strong>unité</strong> (pièce, boîte, rouleau…) et <strong>seuil minimum</strong> : sous ce seuil, l'article passe en « stock bas » et une alerte peut être envoyée.</li>
+      <li>Ajoutez éventuellement une photo, une description, des codes supplémentaires ou des champs personnalisés (fournisseur, marque…).</li>
+    </ol>
+    <figure><img src="images/nouveau-produit.jpg" alt=""><figcaption>Formulaire « Nouveau produit »</figcaption></figure>
+  </div>
+</section>
+
+<section id="scanner">
+  <h2>5. Scanner sur le PC</h2>
+  <figure><img src="images/scanner.jpg" alt=""><figcaption>La page Scanner, ici en mode « Retirer »</figcaption></figure>
+  <p><strong>Choisissez d'abord ce qui se passe à chaque scan</strong>, puis scannez à la chaîne :</p>
+  <table>
+    <tr><th>Mode</th><th>À chaque scan</th><th>Exemple</th></tr>
+    <tr><td><strong>Voir la fiche</strong></td><td>Affiche l'article, sans rien modifier.</td><td>« Combien m'en reste-t-il ? »</td></tr>
+    <tr><td><strong>Ajouter</strong></td><td>+1 (ou la « quantité par scan ») au stock.</td><td>Réception d'une livraison.</td></tr>
+    <tr><td><strong>Retirer</strong></td><td>−1 (ou la quantité par scan) du stock.</td><td>Sortie pour un chantier.</td></tr>
+    <tr><td><strong>Compter</strong></td><td>Compte les articles scannés ; à la fin, <span class="bouton">Valider l'inventaire</span> remplace le stock par le compte.</td><td>Inventaire d'un rayon.</td></tr>
+  </table>
+  <p>Un <strong>bip</strong> confirme chaque lecture (un bip grave signale un problème : article inconnu, stock insuffisant…). La liste en dessous récapitule les scans et permet de corriger une quantité.</p>
+  <div class="astuce"><strong>Douchette USB</strong>Pas besoin d'être sur la page Scanner : un code scanné n'importe où dans Scantock ouvre directement l'article.</div>
+</section>
+
+<section id="telephone">
+  <h2>6. Le téléphone comme douchette</h2>
+  <p>Un téléphone peut servir de scanner sans fil pour un PC — <strong>sans application à installer et sans se connecter</strong> sur le téléphone.</p>
+  <div class="deux">
+    <div>
+      <ol class="etapes">
+        <li>Sur le PC : <span class="bouton">Scanner un article</span> (accueil) ou <span class="bouton">Scanner avec mon téléphone</span> (page Scanner).</li>
+        <li>Avec l'appareil photo du téléphone (même Wi-Fi), scannez le QR affiché et ouvrez le lien.</li>
+        <li>Touchez <span class="bouton">Scanner</span> et visez les codes : chaque article arrive sur le PC avec un bip.</li>
+      </ol>
+      <p>Par défaut, le téléphone affiche la fiche de l'article avec <strong>Ajouter / Retirer</strong> : vous choisissez sur place. Décochez « Choisir l'action sur le téléphone » pour que le PC applique son propre mode.</p>
+      <h3>Article inconnu</h3>
+      <p>Le téléphone propose de le créer <strong>sur le téléphone</strong> (avec une photo prise sur le moment) <strong>ou sur le PC</strong> — jamais sur les deux en même temps.</p>
+    </div>
+    <figure><img src="images/appairage.jpg" alt=""><figcaption>Le QR code à scanner avec le téléphone</figcaption></figure>
+  </div>
+</section>
+
+<section id="postes">
+  <h2>7. Les postes de scan (QR permanent)</h2>
+  <p>Pour aller encore plus vite, <strong>sans PC</strong> : un QR code imprimé et collé près du stock. N'importe quel téléphone du réseau le scanne, puis scanne l'article et ajoute ou retire — sans code PIN. <strong>Le lien ne change jamais.</strong></p>
+  <div class="deux">
+    <div>
+      <h3>Créer un poste (administrateur)</h3>
+      <ol class="etapes">
+        <li><span class="chemin">Réglages › Postes de scan</span>.</li>
+        <li>Donnez un nom (« Atelier plaques », « Réserve ») et choisissez <strong>au nom de qui</strong> les mouvements seront enregistrés.</li>
+        <li><span class="bouton">Créer le poste</span> puis <span class="bouton">Imprimer l'affiche</span> : une page A4 avec un grand QR code et le mode d'emploi.</li>
+      </ol>
+      <h3>Au quotidien</h3>
+      <ol class="etapes">
+        <li>Scannez le QR de l'affiche : la caméra s'ouvre toute seule.</li>
+        <li>Scannez l'article, réglez la quantité, <span class="bouton">Retirer</span> ou <span class="bouton">Ajouter</span>.</li>
+        <li><span class="bouton">Scanner l'article suivant</span>.</li>
+      </ol>
+    </div>
+    <figure class="telephone"><img src="images/telephone.jpg" alt=""><figcaption>Sur le téléphone, après un retrait</figcaption></figure>
+  </div>
+  <div class="deux">
+    <figure><img src="images/postes.jpg" alt=""><figcaption>Réglages › Postes de scan</figcaption></figure>
+    <figure><img src="images/affiche.jpg" alt=""><figcaption>L'affiche à imprimer</figcaption></figure>
+  </div>
+  <div class="attention"><strong>Adresse IP fixe et sécurité</strong>Le QR contient l'adresse du serveur : réservez-lui une <strong>adresse IP fixe</strong> dans l'interface de votre box (« bail DHCP statique »), sinon l'affiche cessera de fonctionner le jour où l'adresse change. Toute personne qui a le lien peut modifier le stock : affichez-le seulement dans vos locaux. Affiche perdue ? <span class="bouton">Changer le lien</span> désactive l'ancien QR.</div>
+</section>
+
+<section id="import">
+  <h2>8. Importer un fichier Excel ou Google Sheets</h2>
+  <p>Votre stock existe déjà dans un tableur ? <span class="chemin">Stock › Importer</span> accepte le fichier <strong>tel quel</strong> : Excel (<code>.xlsx</code>, <code>.xls</code>), LibreOffice (<code>.ods</code>), <code>.csv</code>, ou un <strong>lien Google Sheets</strong> partagé « Tous les utilisateurs disposant du lien ».</p>
+  <figure><img src="images/import.jpg" alt=""><figcaption>L'assistant indique le rôle de chaque colonne, avec son degré de confiance et la raison</figcaption></figure>
+  <ul>
+    <li>L'assistant trouve la bonne feuille et la ligne des titres, et ignore les lignes vides, les totaux et les titres répétés.</li>
+    <li>Il devine chaque colonne (nom, code-barres, quantité, unité, catégorie, emplacement, seuil, prix…) d'après les titres et le contenu. <strong>Corrigez</strong> une colonne d'un clic si besoin : l'aperçu se met à jour.</li>
+    <li>Il sépare les quantités des unités (« 24 rouleaux » → 24, rouleau).</li>
+    <li>Il indique les articles <strong>nouveaux</strong> et ceux <strong>déjà en stock</strong>, et vous demande si les quantités sont <strong>le stock actuel</strong> (elles remplacent) ou <strong>une livraison</strong> (elles s'ajoutent).</li>
+  </ul>
+  <p>Rien n'est modifié avant le bouton <span class="bouton">Importer</span>. Les écarts sont enregistrés dans l'historique. L'analyse se fait entièrement sur votre serveur, sans Internet.</p>
+</section>
+
+<section id="historique">
+  <h2>9. L'historique</h2>
+  <figure><img src="images/historique.jpg" alt=""><figcaption>Chaque mouvement : type, quantité, stock avant → après, utilisateur, date et note</figcaption></figure>
+  <p>Tous les mouvements sont enregistrés : entrées, sorties, inventaires et déplacements. Filtrez par texte (article, utilisateur, note), type de mouvement ou période, et <span class="bouton">Exporter (CSV)</span> pour Excel.</p>
+</section>
+
+<section id="etiquettes">
+  <h2>10. Les étiquettes</h2>
+  <figure><img src="images/etiquettes.jpg" alt=""><figcaption>Impression d'étiquettes QR code ou code-barres</figcaption></figure>
+  <ol class="etapes">
+    <li>Ajoutez les articles à étiqueter (recherche, <span class="bouton">Tous les produits</span>), ou générez des <strong>codes vierges</strong> à coller puis associer en les scannant.</li>
+    <li>Choisissez le <strong>format</strong> (planches A4 d'étiquettes autocollantes, imprimante d'étiquettes…), le type de code et les textes à afficher.</li>
+    <li>Sur une planche déjà entamée, indiquez le nombre d'<strong>étiquettes déjà utilisées</strong> pour ne pas les gaspiller.</li>
+    <li><span class="bouton">Imprimer</span> : dans la fenêtre d'impression, choisissez <strong>Échelle 100 %</strong> et désactivez les en-têtes et pieds de page.</li>
+  </ol>
+</section>
+
+<section id="alertes">
+  <h2>11. Les alertes de stock bas</h2>
+  <p>Quand un article passe sous son <strong>seuil minimum</strong>, Scantock peut prévenir vos téléphones et/ou votre messagerie. Réglage par l'administrateur : <span class="chemin">Réglages › Alertes de stock bas</span>.</p>
+  <div class="deux">
+    <div>
+      <h3>Sur les téléphones (gratuit)</h3>
+      <ol class="etapes">
+        <li><span class="bouton">Créer un sujet</span> puis <span class="bouton">Enregistrer</span>.</li>
+        <li>Installez l'application gratuite <strong>ntfy</strong> (Play Store / App Store) sur chaque téléphone.</li>
+        <li>Dans ntfy, <strong>+</strong> puis abonnez-vous au sujet (ou scannez son QR code).</li>
+      </ol>
+      <h3>Par e-mail</h3>
+      <p>Indiquez les destinataires et un serveur d'envoi (SMTP). Exemple Gmail : <code>smtp.gmail.com</code>, port 587, avec un « mot de passe d'application ».</p>
+      <p><span class="bouton">Envoyer une alerte de test</span> vérifie que tout fonctionne.</p>
+    </div>
+    <figure><img src="images/alertes.jpg" alt=""><figcaption>Réglages › Alertes de stock bas</figcaption></figure>
+  </div>
+</section>
+
+<section id="utilisateurs">
+  <h2>12. Utilisateurs et rôles</h2>
+  <figure class="petite"><img src="images/utilisateurs.jpg" alt=""><figcaption>Un compte par personne : chacun signe ses mouvements</figcaption></figure>
+  <table>
+    <tr><th>Rôle</th><th>Peut…</th></tr>
+    <tr><td><strong>Administrateur</strong></td><td>Tout : utilisateurs, réglages, alertes, postes de scan, sauvegardes et mises à jour.</td></tr>
+    <tr><td><strong>Utilisateur</strong></td><td>Entrées, sorties, inventaires, créer et modifier les articles, importer, imprimer des étiquettes.</td></tr>
+    <tr><td><strong>Lecture seule</strong></td><td>Consulter le stock et l'historique (ex. : comptabilité).</td></tr>
+  </table>
+  <p><span class="chemin">Utilisateurs › Nouvel utilisateur</span> : nom, code PIN et rôle. <strong>PIN oublié ?</strong> L'administrateur le remplace avec le crayon ✎ (laisser vide pour ne pas le changer). Après 5 codes faux, le compte est bloqué une minute.</p>
+  <div class="astuce"><strong>Nouveaux comptes</strong>Chaque nouveau compte a droit à la visite guidée lors de sa première connexion.</div>
+</section>
+
+<section id="sauvegardes">
+  <h2>13. Sauvegardes et mises à jour</h2>
+  <h3>Sauvegarder</h3>
+  <p><span class="chemin">Réglages › Sauvegarde › Télécharger une sauvegarde</span> enregistre une copie complète de la base (articles, historique, utilisateurs, réglages). Les photos des articles n'y sont pas : elles se trouvent dans le dossier <code>data/photos</code> du serveur. Faites-le régulièrement et rangez le fichier sur une clé USB ou un autre ordinateur.</p>
+  <p><span class="bouton">Restaurer</span> remplace <strong>toutes</strong> les données actuelles par celles d'une sauvegarde ; tous les appareils doivent ensuite se reconnecter.</p>
+  <h3>Mettre à jour</h3>
+  <ul>
+    <li><strong>Automatique</strong> : si la mise à jour automatique est activée, le serveur se met à jour seul chaque nuit. Une copie du dossier des données est faite avant chaque mise à jour (les 5 dernières sont gardées dans le dossier <code>sauvegardes</code>).</li>
+    <li><strong>À la demande</strong> : <span class="chemin">Réglages › Mises à jour › Vérifier les mises à jour</span> (administrateur).</li>
+    <li><strong>Windows</strong> : double-cliquez sur <code>mettre-a-jour.bat</code> dans le dossier de Scantock.</li>
+    <li><strong>Linux</strong> : <code>sudo /opt/scantock/scripts/linux/mise-a-jour.sh --forcer</code></li>
+  </ul>
+  <div class="attention"><strong>Vieux PC</strong>Sur un ordinateur ancien, une mise à jour peut prendre longtemps (compilation). L'ancienne version reste en service pendant ce temps : seule une courte coupure a lieu à la fin.</div>
+</section>
+
+<section id="depannage">
+  <h2>14. Dépannage</h2>
+  <table>
+    <tr><th style="width:38%">Problème</th><th>Solution</th></tr>
+    <tr><td>« Connexion refusée » / « Ce site ne permet pas de se connecter »</td><td>Vérifiez le <strong>port</strong> dans l'adresse (<code>https://IP:8443</code> ou <code>http://IP:8080</code>). Vérifiez que le serveur est allumé ; sous Docker : <code>docker compose ps</code> dans le dossier de Scantock, puis <code>docker compose up -d</code> s'il est arrêté.</td></tr>
+    <tr><td>Avertissement « connexion non privée »</td><td>Normal la première fois (certificat du serveur local) : <strong>Paramètres avancés › Continuer</strong>.</td></tr>
+    <tr><td>La caméra du téléphone ne s'ouvre pas</td><td>Utilisez l'adresse <strong>https</strong> (port 8443) et autorisez l'accès à la caméra dans le navigateur.</td></tr>
+    <tr><td>Le téléphone ne lit pas un code</td><td>Plus de lumière, tenez le téléphone à 10–20 cm, code bien à plat. Sinon : <span class="bouton">Saisie manuelle</span>.</td></tr>
+    <tr><td>Le QR d'un poste de scan ne marche plus</td><td>L'adresse IP du serveur a changé : réservez-lui une IP fixe dans la box, puis réimprimez l'affiche.</td></tr>
+    <tr><td>Rien ne s'affiche en direct sur les autres écrans</td><td>Regardez le voyant en haut de l'écran (« En direct ») ; rechargez la page. Vérifiez que tous les appareils sont sur le même réseau.</td></tr>
+    <tr><td>Code PIN oublié</td><td>Un administrateur le remplace dans <span class="chemin">Utilisateurs</span>.</td></tr>
+    <tr><td>Une mise à jour a échoué</td><td>L'ancienne version reste en service. Le détail est dans le fichier <code>maj-auto.log</code> du dossier de Scantock.</td></tr>
+  </table>
+  <div class="astuce"><strong>Besoin d'aide ?</strong>Signalez un problème ou proposez une idée sur github.com/hugu641/Scantock (onglet « Issues »).</div>
+</section>
+
+</body>
+</html>

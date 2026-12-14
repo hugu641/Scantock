@@ -19,6 +19,7 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
 
   const recherche = h("input", {
     type: "search",
+    "data-tuto": "recherche",
     placeholder: t("stock.rechercher"),
     "aria-label": t("stock.rechercher"),
     "data-scan": "1",
@@ -130,8 +131,12 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
         "div",
         { class: "entete-page" },
         h("h1", null, t("nav.stock")),
-        h("div", { class: "actions-page" }, peut("utilisateur") ? boutonLien(t("import.bouton"), "import", "envoyer") : null,
-            peut("utilisateur") ? boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire") : null),
+        h(
+          "div",
+          { class: "actions-page" },
+          peut("utilisateur") ? marquer(boutonLien(t("import.bouton"), "import", "envoyer"), "importer") : null,
+          peut("utilisateur") ? marquer(boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire"), "nouveau-produit") : null,
+        ),
       ),
       h(
         "div",
@@ -157,4 +162,10 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
     bus.on("ws:recharger", recharger),
   ];
   return () => desabonnements.forEach((d) => d());
+}
+
+/** Repère utilisé par le tutoriel interactif. */
+function marquer<T extends HTMLElement>(el: T, tuto: string): T {
+  el.dataset.tuto = tuto;
+  return el;
 }

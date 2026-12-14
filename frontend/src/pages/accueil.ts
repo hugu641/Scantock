@@ -29,7 +29,7 @@ export function pageAccueil(conteneur: HTMLElement, _p: Parametres): () => void 
       peut("utilisateur")
         ? h(
             "button",
-            { class: "btn btn-primaire btn-geant", on: { click: () => allerA(estOrdinateur() ? "scanner?telephone=1" : "scanner?camera=1") } },
+            { class: "btn btn-primaire btn-geant", "data-tuto": "scanner-accueil", on: { click: () => allerA(estOrdinateur() ? "scanner?telephone=1" : "scanner?camera=1") } },
             icone("scanner"),
             t("accueil.scanner"),
           )
@@ -49,7 +49,7 @@ export function pageAccueil(conteneur: HTMLElement, _p: Parametres): () => void 
         zone,
         h(
           "div",
-          { class: "tuiles" },
+          { class: "tuiles", "data-tuto": "tuiles" },
           tuile(t("accueil.articles"), nombre(d.nb_produits), "", "stock"),
           suiviPrix() ? tuile(t("accueil.valeur"), montant(d.valeur_stock, devise())) : null,
           tuile(t("accueil.stock_bas"), nombre(d.nb_stock_bas), d.nb_stock_bas ? "alerte" : "", "stock?stock_bas=1"),

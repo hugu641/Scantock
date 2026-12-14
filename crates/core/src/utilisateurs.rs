@@ -96,6 +96,27 @@ impl Base {
             .ok_or_else(|| Erreur::introuvable("Utilisateur introuvable"))
     }
 
+    /// Vrai si l'utilisateur a déjà vu (ou passé) le tutoriel.
+    pub async fn tutoriel_vu(&self, id: i64) -> Resultat<bool> {
+        let vu: Option<i64> =
+            sqlx::query_scalar("SELECT tutoriel_vu FROM utilisateurs WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+        vu.map(|v| v != 0)
+            .ok_or_else(|| Erreur::introuvable("Utilisateur introuvable"))
+    }
+
+    /// Note que l'utilisateur a vu le tutoriel (ou demande à le revoir : `false`).
+    pub async fn marquer_tutoriel(&self, id: i64, vu: bool) -> Resultat<()> {
+        sqlx::query("UPDATE utilisateurs SET tutoriel_vu = ? WHERE id = ?")
+            .bind(i64::from(vu))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Crée un utilisateur.
     pub async fn creer_utilisateur(&self, d: &DonneesUtilisateur) -> Resultat<Utilisateur> {
         let nom = nettoyer(&d.nom);
@@ -110,7 +131,7 @@ impl Base {
         let hash = hacher_pin(pin).await?;
         let date = maintenant();
         let id = sqlx::query(
-            "INSERT INTO utilisateurs (nom, pin_hash, role, cree_le) VALUES (?, ?, ?, ?)",
+            "INSERT INTO utilisateurs (nom, pin_hash, role, cree_le, tutoriel_vu) VALUES (?, ?, ?, ?, 0)",
         )
         .bind(&nom)
         .bind(&hash)

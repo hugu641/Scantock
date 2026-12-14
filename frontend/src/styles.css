@@ -2466,3 +2466,39 @@ pre.exemple {
   .affiche-poste ol { text-align: left; font-size: 14pt; line-height: 1.6; }
   .affiche-poste .affiche-lien { font-size: 8pt; margin-top: 6mm; word-break: break-all; color: #555; }
 }
+
+/* ---------------------------------------------------------------- Tutoriel */
+.bouton-tuto { gap: .35rem; flex: none; }
+.bouton-tuto + .utilisateur-courant { margin-left: .5rem; }
+.tuto { position: fixed; inset: 0; z-index: 10000; pointer-events: none; }
+.tuto-bloque { position: fixed; pointer-events: auto; background: transparent; }
+.tuto.sans-cible .tuto-bloque:first-of-type { background: rgb(15 23 42 / 55%); }
+.tuto-projecteur {
+  position: fixed; border-radius: 12px; pointer-events: none;
+  box-shadow: 0 0 0 4px var(--primaire), 0 0 0 9999px rgb(15 23 42 / 55%);
+  transition: left .25s, top .25s, width .25s, height .25s;
+  animation: tuto-pulse 1.6s ease-in-out infinite;
+}
+@keyframes tuto-pulse {
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--primaire) 70%, transparent), 0 0 0 9999px rgb(15 23 42 / 55%); }
+}
+.tuto-main { position: fixed; font-size: 28px; pointer-events: none; animation: tuto-main 1s ease-in-out infinite; filter: drop-shadow(0 2px 3px rgb(0 0 0 / 40%)); }
+@keyframes tuto-main { 50% { transform: translateY(-8px); } }
+.tuto-bulle {
+  position: fixed; pointer-events: auto; background: var(--surface); color: var(--texte);
+  border-radius: 16px; padding: 1rem 1.1rem; box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
+  border: 1px solid var(--bordure); outline: none; max-height: calc(100vh - 16px); overflow: auto;
+  transition: top .25s, left .25s;
+}
+.tuto-bulle h2 { margin: .2rem 0 .4rem; font-size: 1.15rem; }
+.tuto-bulle p { margin: .3rem 0; line-height: 1.45; }
+.tuto-progression { font-size: .78rem; font-weight: 600; color: var(--primaire); text-transform: uppercase; letter-spacing: .03em; }
+.tuto-consigne { font-weight: 600; color: var(--primaire); }
+.tuto-boutons { display: flex; gap: .4rem; align-items: center; margin-top: .8rem; }
+.tuto-boutons .btn { padding-inline: .85rem; white-space: nowrap; }
+.tuto-boutons .btn-lien { padding-inline: 0; }
+.tuto-boutons .espace { flex: 1; }
+.tuto-bulle > .btn { margin-top: .4rem; }
+.btn-lien { background: none; border: none; color: var(--texte-2); text-decoration: underline; padding: .3rem; min-height: 0; cursor: pointer; font: inherit; }
+@media (max-width: 600px) { .bouton-tuto span { display: none; } }
+@media (prefers-reduced-motion: reduce) { .tuto-projecteur, .tuto-main { animation: none; } }
