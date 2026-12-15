@@ -34,6 +34,9 @@ keystore.properties
 
 # Mise à jour automatique (Windows)
 maj-auto.log
+# Artefacts de build applicatif (produits par la CI ou localement, non versionnés).
+*.apk
+*.apk.idsig
 .version-deployee
 .maj-en-cours
 .version-echouee
