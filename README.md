@@ -30,7 +30,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 📷 **Scan par caméra** : téléphone (application Android native ou navigateur), webcam du PC, avec bip et vibration. Seul le code placé **dans le cadre** de visée est lu : pas d'erreur quand plusieurs étiquettes sont côte à côte.
 - 🔫 **Scanner USB / Bluetooth** en mode clavier : aucun réglage dans Scantock, il suffit de scanner.
 - 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
-- 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*).
+- 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*). Possibilité d'un **QR par catégorie** : le scanner affiche la liste des articles de la catégorie, pratique quand il y a beaucoup de variantes.
 - 🎓 **Visite guidée interactive** au premier lancement de chaque nouveau compte (bouton *Tuto* pour la revoir) et **[guide d'utilisation PDF](frontend/public/guide-scantock.pdf)** à imprimer, aussi disponible dans *Réglages › À propos*.
 - 💡 **Idées pour le développeur** : le bouton *Idée* (en haut de l'écran) permet à chacun de proposer une fonction, une amélioration ou de signaler un problème. Le développeur en est prévenu directement (ntfy / Discord), et l'administrateur les retrouve dans *Réglages › Suggestions* pour suivre leur avancement.
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
@@ -264,6 +264,8 @@ Pour aller vite sans passer par le PC : *Réglages › Postes de scan*, donnez u
 3. **Scanner l'article suivant**, et ainsi de suite. Un article inconnu peut être créé directement depuis le téléphone (avec photo).
 
 Le lien ne change jamais (même après un redémarrage ou une mise à jour). Les mouvements sont enregistrés au nom de l'utilisateur choisi pour le poste. **Changer le lien** désactive l'ancien QR (affiche perdue), **Supprimer** le désactive définitivement.
+
+**QR code par catégorie** : à côté de *Imprimer l'affiche*, le bouton **QR par catégorie** imprime une planche A4 avec un QR code par catégorie. En le scannant, le téléphone affiche directement **la liste des articles de la catégorie** (avec recherche) ; touchez un article pour **Ajouter** ou **Retirer**. Pratique quand une catégorie compte beaucoup de variantes (par exemple « Jaune » en plusieurs dimensions) : un seul QR au lieu d'un par article.
 
 > Le lien contient l'adresse du serveur : réservez-lui une **adresse IP fixe** dans votre box (bail DHCP statique). Toute personne qui possède le lien peut modifier le stock : affichez-le uniquement dans vos locaux.
 

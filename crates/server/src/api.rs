@@ -66,6 +66,14 @@ pub fn routes() -> Router<Etat> {
         .route("/scan-distant/{jeton}/code", post(envoyer_scan_distant))
         .route("/scan-distant/{jeton}/produit", get(produit_distant))
         .route(
+            "/scan-distant/{jeton}/categories",
+            get(categories_distantes),
+        )
+        .route(
+            "/scan-distant/{jeton}/categorie/{id}/produits",
+            get(produits_categorie_distante),
+        )
+        .route(
             "/scan-distant/{jeton}/referentiels",
             get(referentiels_distants),
         )
@@ -1024,6 +1032,39 @@ async fn produit_distant(
     Ok(Json(
         json!({ "code": q.code, "produit": produit, "creation": creation }),
     ))
+}
+
+/// Liste des catégories (pour le choix depuis la télécommande / le poste de scan).
+async fn categories_distantes(
+    State(etat): State<Etat>,
+    PathFr(jeton): PathFr<String>,
+) -> ApiResultat<Json<Value>> {
+    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    Ok(Json(json!(etat.base.categories().await?)))
+}
+
+/// Articles d'une catégorie, pour la liste affichée après avoir scanné un QR de catégorie.
+async fn produits_categorie_distante(
+    State(etat): State<Etat>,
+    PathFr((jeton, id)): PathFr<(String, i64)>,
+) -> ApiResultat<Json<Value>> {
+    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let categorie = etat
+        .base
+        .categories()
+        .await?
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or_else(|| ApiErreur::introuvable("Catégorie introuvable"))?;
+    let produits = etat
+        .base
+        .produits(&scantock_core::modeles::FiltreProduits {
+            categorie_id: Some(id),
+            tri: Some("nom".into()),
+            ..Default::default()
+        })
+        .await?;
+    Ok(Json(json!({ "categorie": categorie, "produits": produits })))
 }
 
 /// Listes nécessaires au formulaire de création sur le téléphone.

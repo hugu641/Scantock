@@ -27,7 +27,7 @@ interface EtatCode {
   creation: "telephone" | "pc" | null;
 }
 
-export function pageTelecommande(racine: HTMLElement, jeton: string): void {
+export function pageTelecommande(racine: HTMLElement, jeton: string, categorieId?: number): void {
   const chemin = `/scan-distant/${encodeURIComponent(jeton)}`;
   const zone = h("div", { class: "carte carte-etroite telecommande" });
   const resultat = h("div", { class: "resultat-telephone", "aria-live": "polite" });
@@ -80,28 +80,33 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
 
   // ------------------------------------------------------------- Affichages
 
-  /** Fiche de l'article scanné. */
-  const afficherProduit = (p: Produit, message?: string) => {
-    const avecActions = choixTelephone && info.peut_creer;
+  /** Fiche visuelle d'un article (photo, nom, code, stock). */
+  const ficheArticle = (p: Produit): HTMLElement => {
     const photo = p.photo
       ? h("img", { class: "photo-fiche", alt: "", src: urlApi(`${chemin}/photos/${encodeURIComponent(p.photo)}`) })
       : h("span", { class: "photo-fiche miniature-vide" }, icone("stock"));
-    remplacer(
-      resultat,
+    return h(
+      "div",
+      { class: `fiche-produit${p.stock_bas ? " stock-bas" : ""}` },
+      photo,
       h(
         "div",
-        { class: `fiche-produit${p.stock_bas ? " stock-bas" : ""}` },
-        photo,
-        h(
-          "div",
-          { class: "fiche-texte" },
-          h("h2", null, p.nom),
-          h("div", { class: "discret code" }, p.code),
-          p.categorie_nom ? h("div", { class: "petit" }, p.categorie_nom) : null,
-          p.emplacement_nom ? h("div", { class: "petit" }, `📍 ${p.emplacement_nom}`) : null,
-        ),
-        h("div", { class: "fiche-stock" }, h("span", { class: "qte-grande" }, nombre(p.quantite)), h("span", { class: "unite" }, p.unite)),
+        { class: "fiche-texte" },
+        h("h2", null, p.nom),
+        h("div", { class: "discret code" }, p.code),
+        p.categorie_nom ? h("div", { class: "petit" }, p.categorie_nom) : null,
+        p.emplacement_nom ? h("div", { class: "petit" }, `📍 ${p.emplacement_nom}`) : null,
       ),
+      h("div", { class: "fiche-stock" }, h("span", { class: "qte-grande" }, nombre(p.quantite)), h("span", { class: "unite" }, p.unite)),
+    );
+  };
+
+  /** Fiche de l'article scanné. */
+  const afficherProduit = (p: Produit, message?: string) => {
+    const avecActions = choixTelephone && info.peut_creer;
+    remplacer(
+      resultat,
+      ficheArticle(p),
       message ? h("p", { class: "message-envoi" }, "✓ ", message) : null,
       avecActions ? actionsStock(p) : null,
       message && cameraDisponible()
@@ -113,8 +118,11 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   /** Ouvre la caméra ; chaque code lu est envoyé. */
   const ouvrirCamera = () => void scannerCamera({ titre: info.poste ?? t("telecommande.titre"), surCode: (c) => envoyer(c) }).catch(toastErreur);
 
-  /** Quantité + boutons Ajouter / Retirer, appliqués directement depuis le téléphone. */
-  const actionsStock = (p: Produit): HTMLElement => {
+  /**
+   * Quantité + boutons Ajouter / Retirer, appliqués directement depuis le téléphone.
+   * `surApplique` : après un mouvement réussi (par défaut, réaffiche la fiche scannée).
+   */
+  const actionsStock = (p: Produit, surApplique?: (produit: Produit, message: string) => void): HTMLElement => {
     const qte = h("input", {
       type: "number",
       inputmode: "decimal",
@@ -143,10 +151,13 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
         try {
           const r = await api<{ produit: Produit }>("POST", `${chemin}/produits/${p.id}/mouvements`, { type, quantite: q });
           bip(true);
-          afficherProduit(
-            r.produit,
-            t(type === "entree" ? "telecommande.ajoute" : "telecommande.retire", { n: nombre(q), stock: nombre(r.produit.quantite), unite: r.produit.unite }),
-          );
+          const message = t(type === "entree" ? "telecommande.ajoute" : "telecommande.retire", {
+            n: nombre(q),
+            stock: nombre(r.produit.quantite),
+            unite: r.produit.unite,
+          });
+          if (surApplique) surApplique(r.produit, message);
+          else afficherProduit(r.produit, message);
         } catch (e) {
           // Message affiché dans la fiche (stock insuffisant…), sans masquer les boutons.
           bip(false);
@@ -453,6 +464,100 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
     return h("label", { class: "case choix-telephone" }, c, h("span", null, t("telecommande.choix_ici"), h("br"), h("small", { class: "discret" }, t("telecommande.choix_ici_aide"))));
   };
 
+  // -------------------------------------------------- Vue par catégorie (QR de catégorie)
+
+  let produitsCat: Produit[] = [];
+  let categorieNom = "";
+
+  /** En-tête commun à la vue catégorie (nom de l'entreprise / poste + catégorie). */
+  const enteteCategorie = (): HTMLElement =>
+    h(
+      "div",
+      { class: "entete-telephone" },
+      h("span", { class: "logo-defaut" }, icone("stock")),
+      h(
+        "div",
+        null,
+        h("strong", null, categorieNom || t("telecommande.categorie")),
+        h("div", { class: "petit discret" }, info.poste ?? info.nom_entreprise ?? "Scantock"),
+      ),
+    );
+
+  /** Article choisi dans la liste : fiche + ajouter / retirer, avec retour à la liste. */
+  const ouvrirArticleCategorie = (p: Produit, message?: string) => {
+    const i = produitsCat.findIndex((x) => x.id === p.id);
+    if (i >= 0) produitsCat[i] = p;
+    const retour = h(
+      "button",
+      { class: "btn btn-large", on: { click: () => afficherListeCategorie() } },
+      icone("retour"),
+      t("telecommande.retour_liste"),
+    );
+    remplacer(
+      zone,
+      enteteCategorie(),
+      retour,
+      ficheArticle(p),
+      message ? h("p", { class: "message-envoi" }, "✓ ", message) : null,
+      info.peut_creer ? actionsStock(p, (np, msg) => ouvrirArticleCategorie(np, msg)) : null,
+    );
+  };
+
+  /** Liste des articles de la catégorie, avec recherche. */
+  const afficherListeCategorie = (garderRecherche = "") => {
+    const recherche = h("input", {
+      type: "search",
+      class: "recherche-categorie",
+      placeholder: t("telecommande.rechercher"),
+      autocomplete: "off",
+      props: { value: garderRecherche },
+    });
+    const liste = h("div", { class: "liste-articles-tel" });
+    const dessiner = () => {
+      const q = recherche.value.trim().toLowerCase();
+      const vus = q
+        ? produitsCat.filter((p) => p.nom.toLowerCase().includes(q) || p.code.toLowerCase().includes(q) || (p.codes ?? []).some((c) => c.toLowerCase().includes(q)))
+        : produitsCat;
+      remplacer(
+        liste,
+        vus.length
+          ? vus.map((p) => {
+              const ligne = h(
+                "button",
+                { class: `article-tel${p.stock_bas ? " stock-bas" : ""}`, type: "button", on: { click: () => ouvrirArticleCategorie(p) } },
+                p.photo
+                  ? h("img", { class: "vignette-tel", alt: "", src: urlApi(`${chemin}/photos/${encodeURIComponent(p.photo)}`) })
+                  : h("span", { class: "vignette-tel vide" }, icone("stock")),
+                h("span", { class: "article-tel-nom" }, h("strong", null, p.nom), h("span", { class: "code petit discret" }, p.code)),
+                h("span", { class: "article-tel-stock" }, h("span", { class: "qte" }, nombre(p.quantite)), h("span", { class: "unite petit" }, p.unite)),
+              );
+              return ligne;
+            })
+          : h("p", { class: "centre discret" }, t("telecommande.categorie_vide")),
+      );
+    };
+    recherche.addEventListener("input", dessiner);
+    remplacer(
+      zone,
+      enteteCategorie(),
+      h("p", { class: "petit discret centre" }, t("telecommande.toucher_article")),
+      recherche,
+      liste,
+    );
+    dessiner();
+  };
+
+  const chargerCategorie = () => {
+    remplacer(zone, h("p", { class: "centre" }, h("span", { class: "spinner" }), t("commun.chargement")));
+    api<{ categorie: { nom: string } | null; produits: Produit[] }>("GET", `${chemin}/categorie/${categorieId}/produits`)
+      .then((r) => {
+        categorieNom = r.categorie?.nom ?? "";
+        produitsCat = r.produits;
+        afficherListeCategorie();
+      })
+      .catch(erreurFatale);
+  };
+
   const afficherAccueil = () => {
     const camera = cameraDisponible();
     remplacer(
@@ -486,6 +591,12 @@ export function pageTelecommande(racine: HTMLElement, jeton: string): void {
   api<InfoAppairage>("GET", chemin)
     .then((i) => {
       info = i;
+      // QR de catégorie : on affiche directement la liste des articles de la catégorie.
+      if (categorieId !== undefined) {
+        if (info.poste) choixTelephone = true;
+        chargerCategorie();
+        return;
+      }
       // Poste de scan : pas de PC, on choisit toujours l'action sur le téléphone,
       // et la caméra s'ouvre tout de suite (QR scanné → article scanné).
       if (info.poste) choixTelephone = true;

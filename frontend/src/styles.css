@@ -2492,6 +2492,37 @@ pre.exemple {
   .affiche-poste .affiche-lien { font-size: 8pt; margin-top: 6mm; word-break: break-all; color: #555; }
 }
 
+/* ------------------------------------- QR par catégorie : liste sur le téléphone */
+.recherche-categorie { width: 100%; margin: .5rem 0; }
+.liste-articles-tel { display: flex; flex-direction: column; gap: .5rem; margin-top: .25rem; }
+.article-tel {
+  display: flex; align-items: center; gap: .75rem; width: 100%; text-align: left;
+  padding: .6rem .7rem; border: 1px solid var(--bordure); border-radius: var(--rayon);
+  background: var(--surface); color: inherit; cursor: pointer; min-height: var(--tactile);
+}
+.article-tel:hover, .article-tel:focus-visible { border-color: var(--primaire); }
+.article-tel.stock-bas { border-left: 4px solid var(--alerte); }
+.vignette-tel { width: 46px; height: 46px; flex: none; border-radius: 8px; object-fit: cover; background: var(--entree-clair); display: flex; align-items: center; justify-content: center; color: var(--primaire); }
+.article-tel-nom { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+.article-tel-nom strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.article-tel-stock { flex: none; text-align: right; display: flex; flex-direction: column; }
+.article-tel-stock .qte { font-size: 1.3rem; font-weight: 700; }
+
+/* ------------------------------------- QR par catégorie : planche à imprimer */
+#zone-impression.feuille-categories { display: none; }
+@media print {
+  body.impression #zone-impression.feuille-categories {
+    display: block; color: #000; font-family: system-ui, sans-serif; padding: 8mm;
+  }
+  .feuille-categories .cat-entete { display: flex; justify-content: space-between; align-items: baseline; font-size: 11pt; margin-bottom: 6mm; border-bottom: 1px solid #000; padding-bottom: 2mm; }
+  .feuille-categories .grille-cat-qr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8mm; }
+  .feuille-categories .carte-cat-qr { break-inside: avoid; text-align: center; border: 1px solid #000; border-radius: 3mm; padding: 4mm; }
+  .feuille-categories .cat-qr-nom { font-size: 13pt; font-weight: 700; margin-bottom: 2mm; display: flex; align-items: center; justify-content: center; gap: 2mm; }
+  .feuille-categories .cat-qr-nom .pastille { width: 4mm; height: 4mm; border-radius: 50%; display: inline-block; }
+  .feuille-categories .qr-cat { width: 100%; height: auto; }
+  .feuille-categories .affiche-consigne { margin-top: 6mm; font-size: 9pt; text-align: center; }
+}
+
 /* ---------------------------------------------------------------- Tutoriel */
 .bouton-tuto { gap: .35rem; flex: none; }
 .bouton-tuto + .utilisateur-courant { margin-left: .5rem; }

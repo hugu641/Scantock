@@ -418,6 +418,52 @@ async function imprimerPoste(p: PosteScan): Promise<void> {
   setTimeout(nettoyer, 60000);
 }
 
+/** Imprime une planche A4 : un QR code par catégorie (ouvre la liste de la catégorie). */
+async function imprimerCategoriesPoste(p: PosteScan): Promise<void> {
+  const lien = lienPoste(p);
+  const categories = etat.categories;
+  if (!categories.length) {
+    toast(t("postes.cat_aucune"), "info");
+    return;
+  }
+  // Chaque QR mène à la liste des articles de la catégorie, sur le téléphone.
+  const cartes = await Promise.all(
+    categories.map(async (c) => {
+      const img = h("img", { class: "qr-cat", alt: "" });
+      img.src = await urlImage(`/qr.svg${requete({ texte: `${lien}/categorie/${c.id}`, taille: 600 })}`);
+      await new Promise((r) => {
+        if (img.complete) r(null);
+        img.onload = r;
+        img.onerror = r;
+      });
+      return h(
+        "div",
+        { class: "carte-cat-qr" },
+        h("div", { class: "cat-qr-nom" }, h("span", { class: "pastille", props: { style: `background:${c.couleur}` } }), c.nom),
+        img,
+      );
+    }),
+  );
+  document.getElementById("zone-impression")?.remove();
+  const zone = h(
+    "div",
+    { id: "zone-impression", class: "feuille-categories" },
+    h("div", { class: "cat-entete" }, h("strong", null, etat.reglages.nom_entreprise || "Scantock"), h("span", null, t("postes.cat_titre_feuille"))),
+    h("div", { class: "grille-cat-qr" }, cartes),
+    h("p", { class: "affiche-consigne petit" }, t("postes.cat_consigne")),
+  );
+  document.body.appendChild(zone);
+  document.body.classList.add("impression");
+  const nettoyer = () => {
+    document.body.classList.remove("impression");
+    zone.remove();
+    window.removeEventListener("afterprint", nettoyer);
+  };
+  window.addEventListener("afterprint", nettoyer);
+  window.print();
+  setTimeout(nettoyer, 60000);
+}
+
 function sectionPostesScan(): HTMLElement {
   const liste_ = h("div", { class: "liste-postes" }, t("commun.chargement"));
   const nom = h("input", { type: "text", maxlength: "80", placeholder: t("postes.nom_exemple"), autocomplete: "off" });
@@ -428,6 +474,8 @@ function sectionPostesScan(): HTMLElement {
     const lien = lienPoste(p);
     const imprimer = h("button", { class: "btn btn-primaire" }, icone("imprimer"), t("postes.imprimer"));
     imprimer.addEventListener("click", () => void occupe(imprimer, () => imprimerPoste(p)));
+    const imprimerCat = h("button", { class: "btn" }, icone("etiquette"), t("postes.cat_imprimer"));
+    imprimerCat.addEventListener("click", () => void occupe(imprimerCat, () => imprimerCategoriesPoste(p)));
     const copier = h("button", { class: "btn" }, t("postes.copier"));
     copier.addEventListener("click", () =>
       void occupe(copier, async () => {
@@ -461,7 +509,7 @@ function sectionPostesScan(): HTMLElement {
         h("strong", null, p.nom),
         h("div", { class: "discret petit" }, t("postes.au_nom_de", { nom: p.utilisateur })),
         h("code", { class: "url-poste" }, lien),
-        h("div", { class: "ligne wrap" }, imprimer, copier, renouveler, supprimer),
+        h("div", { class: "ligne wrap" }, imprimer, imprimerCat, copier, renouveler, supprimer),
       ),
     );
   };

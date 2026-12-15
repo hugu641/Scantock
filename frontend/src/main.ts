@@ -362,9 +362,9 @@ async function preparerServeur(): Promise<boolean> {
 async function demarrer(): Promise<void> {
   appliquerTheme();
   // Téléphone qui a scanné le QR « scanner avec mon téléphone » du PC : page dédiée, sans connexion.
-  const telecommande = /^#\/telecommande\/([0-9a-f]{16,128})$/i.exec(window.location.hash);
+  const telecommande = /^#\/telecommande\/([0-9a-f]{16,128})(?:\/categorie\/(\d+))?$/i.exec(window.location.hash);
   if (telecommande && !estTauri) {
-    pageTelecommande(racine, telecommande[1]);
+    pageTelecommande(racine, telecommande[1], telecommande[2] ? Number(telecommande[2]) : undefined);
     return;
   }
   try {

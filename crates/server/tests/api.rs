@@ -1182,3 +1182,95 @@ async fn suggestions_pour_le_developpeur() {
     let (_, v) = appel(&app, "GET", "/api/v1/statut", None, None).await;
     assert_eq!(v["depot"], "hugu641/Scantock");
 }
+
+#[tokio::test]
+async fn qr_par_categorie_liste_les_articles() {
+    let app = app().await;
+    let j = installer(&app).await;
+
+    let (_, cat) = appel(
+        &app,
+        "POST",
+        "/api/v1/categories",
+        Some(&j),
+        Some(json!({"nom": "Jaune", "couleur": "#f4c20d"})),
+    )
+    .await;
+    let cid = cat["id"].as_i64().expect("id catégorie");
+    for n in ["Plaque 50", "Plaque 100"] {
+        appel(
+            &app,
+            "POST",
+            "/api/v1/produits",
+            Some(&j),
+            Some(json!({"nom": n, "categorie_id": cid, "quantite": 10})),
+        )
+        .await;
+    }
+    // Un article d'une autre catégorie ne doit pas apparaître.
+    appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        Some(&j),
+        Some(json!({"nom": "Tube bleu", "quantite": 5})),
+    )
+    .await;
+
+    let (_, poste) = appel(
+        &app,
+        "POST",
+        "/api/v1/postes-scan",
+        Some(&j),
+        Some(json!({"nom": "Atelier"})),
+    )
+    .await;
+    let jeton = poste["jeton"].as_str().expect("jeton").to_string();
+
+    // Sans connexion (le jeton du poste suffit) : la liste de la catégorie.
+    let (s, v) = appel(
+        &app,
+        "GET",
+        &format!("/api/v1/scan-distant/{jeton}/categorie/{cid}/produits"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["categorie"]["nom"], "Jaune");
+    assert_eq!(v["produits"].as_array().unwrap().len(), 2);
+
+    // Catégorie inexistante : 404.
+    let (s, _) = appel(
+        &app,
+        "GET",
+        &format!("/api/v1/scan-distant/{jeton}/categorie/9999/produits"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Jeton invalide : refusé.
+    let (s, _) = appel(
+        &app,
+        "GET",
+        &format!("/api/v1/scan-distant/jeton_bidon/categorie/{cid}/produits"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // La liste des catégories est aussi accessible via le jeton du poste.
+    let (s, v) = appel(
+        &app,
+        "GET",
+        &format!("/api/v1/scan-distant/{jeton}/categories"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v.as_array().unwrap().iter().any(|c| c["nom"] == "Jaune"));
+}
