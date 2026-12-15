@@ -32,6 +32,17 @@ pub enum Evenement {
     Recharger,
     /// Nombre d'appareils connectés en temps réel.
     Clients { nombre: usize },
+    /// Un mouvement vient de faire passer un produit sous son seuil d'alerte
+    /// (ou en rupture). Sert aux notifications natives des applications.
+    AlerteStock {
+        produit_id: i64,
+        nom: String,
+        quantite: f64,
+        seuil: f64,
+        unite: String,
+        /// Vrai s'il ne reste plus rien (stock ≤ 0).
+        rupture: bool,
+    },
     /// Un téléphone vient d'ouvrir le lien de scan à distance d'un PC.
     TelephoneConnecte { session: String },
     /// Un code a été scanné par un téléphone appairé à un PC.

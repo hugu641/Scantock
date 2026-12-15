@@ -10,6 +10,7 @@ import { allerA } from "../navigation";
 import { sectionSuggestions } from "../suggestions";
 import { lancerTutoriel, ouvrirGuidePdf } from "../tutoriel";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
+import { definirNotifsRupture, notifsRuptureActives } from "../notifications-app";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
 import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut, Utilisateur } from "../types";
 
@@ -636,6 +637,16 @@ function sectionApplication(): HTMLElement {
       zone,
       h("p", null, c.mode === "serveur" ? t("reglages.app_mode_serveur") : t("reglages.app_mode_client", { url: c.url ?? "" })),
       c.mode === "client" && empreinteEpinglee() ? h("p", { class: "petit" }, t("reglages.empreinte_epinglee"), h("br"), h("code", { class: "empreinte" }, empreinteLisible(empreinteEpinglee()!))) : null,
+      (() => {
+        const bascule = h("input", { type: "checkbox", props: { checked: notifsRuptureActives() } });
+        bascule.addEventListener("change", () => definirNotifsRupture(bascule.checked));
+        return h(
+          "label",
+          { class: "case" },
+          bascule,
+          h("span", null, t("reglages.notifs_rupture"), h("br"), h("small", { class: "discret" }, t("reglages.notifs_rupture_aide"))),
+        );
+      })(),
       h(
         "button",
         {

@@ -72,6 +72,33 @@ export async function ecouterNatif<T>(evenement: string, fn: (charge: T) => void
   return listen<T>(evenement, (e) => fn(e.payload));
 }
 
+/**
+ * Envoie une notification native du système (rupture de stock…). Demande la
+ * permission au besoin. Sans effet hors de l'application Tauri ou si refusée.
+ */
+export async function notifier(titre: string, corps: string): Promise<void> {
+  if (!estTauri) return;
+  try {
+    const n = await import("@tauri-apps/plugin-notification");
+    let accordee = await n.isPermissionGranted();
+    if (!accordee) accordee = (await n.requestPermission()) === "granted";
+    if (accordee) n.sendNotification({ title: titre, body: corps });
+  } catch {
+    /* notifications indisponibles sur cette plateforme */
+  }
+}
+
+/** Version de l'application native (ex : « 0.1.0 »), ou `null` hors Tauri. */
+export async function versionApp(): Promise<string | null> {
+  if (!estTauri) return null;
+  try {
+    const { getVersion } = await import("@tauri-apps/api/app");
+    return await getVersion();
+  } catch {
+    return null;
+  }
+}
+
 /** Ouvre une URL dans le navigateur du système (téléchargements depuis l'application). */
 export async function ouvrirExterne(url: string): Promise<void> {
   if (estTauri) {

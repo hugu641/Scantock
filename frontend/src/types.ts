@@ -141,6 +141,7 @@ export type Evenement =
   | { type: "utilisateurs" }
   | { type: "recharger" }
   | { type: "clients"; data: { nombre: number } }
+  | { type: "alerte_stock"; data: { produit_id: number; nom: string; quantite: number; seuil: number; unite: string; rupture: boolean } }
   | { type: "telephone_connecte"; data: { session: string } }
   | { type: "scan_distant"; data: { session: string; code: string; appliquer: boolean } }
   | { type: "creation_distante"; data: { session: string; code: string; ou: "telephone" | "pc" | null } };

@@ -415,8 +415,21 @@ async fn appliquer_mouvement(
     auteur: &Utilisateur,
 ) -> ApiResultat<(StatusCode, Json<Value>)> {
     let (m, p) = etat.base.enregistrer_mouvement(id, d, Some(auteur)).await?;
-    if crate::alertes::franchit_seuil(&p, m.stock_avant) {
+    let seuil_franchi = crate::alertes::franchit_seuil(&p, m.stock_avant);
+    // Rupture : on vient de tomber à zéro (même sans seuil d'alerte configuré).
+    let rupture = m.stock_avant > 0.0 && p.quantite <= 0.0;
+    if seuil_franchi {
         crate::alertes::alerter_stock_bas(etat.base.clone(), p.clone());
+    }
+    if seuil_franchi || rupture {
+        etat.diffuser(Evenement::AlerteStock {
+            produit_id: p.id,
+            nom: p.nom.clone(),
+            quantite: p.quantite,
+            seuil: p.seuil_min,
+            unite: p.unite.clone(),
+            rupture: p.quantite <= 0.0,
+        });
     }
     etat.diffuser(Evenement::Mouvement(m.clone()));
     etat.diffuser(Evenement::Produit(p.clone()));

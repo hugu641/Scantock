@@ -20,6 +20,7 @@ import { arreterScans, ecouterScannerClavier } from "./scanner";
 import { appliquerTheme } from "./theme";
 import { allerA } from "./navigation";
 import { arreterTempsReel, demarrerTempsReel, etatConnexion, type EtatConnexion } from "./temps-reel";
+import { demarrerNotificationsApp } from "./notifications-app";
 import type { Statut, Utilisateur } from "./types";
 import { pageConnexion } from "./pages/connexion";
 import { pageDemarrage } from "./pages/demarrage";
@@ -218,6 +219,8 @@ async function lancerApplication(): Promise<void> {
   contenu = h("main", { class: "contenu", id: "contenu", tabindex: "-1" });
   remplacer(racine, h("div", { class: "application" }, entete(), navigation(), contenu));
   await demarrerTempsReel();
+  // Notifications natives (rupture de stock) et vérification de mise à jour de l'app.
+  demarrerNotificationsApp();
 
   // Scanner USB : un code scanné n'importe où ouvre la page Scanner.
   detacherClavier?.();

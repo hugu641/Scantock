@@ -332,6 +332,7 @@ pub fn run() {
 
     let constructeur = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(EtatApp::default());
     #[cfg(mobile)]
     let constructeur = constructeur.plugin(tauri_plugin_barcode_scanner::init());
