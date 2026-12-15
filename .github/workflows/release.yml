@@ -144,6 +144,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
       - name: NDK
         run: |
           sdkmanager --install "ndk;27.2.12479018" "build-tools;34.0.0" "platforms;android-34"
