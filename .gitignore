@@ -14,6 +14,8 @@ node_modules/
 
 # Tauri
 /app/src-tauri/target/
+# Projet natif généré par `tauri android init` / `tauri ios init` (régénéré à la demande).
+/app/src-tauri/gen/
 /app/src-tauri/gen/schemas/
 /app/src-tauri/gen/android/app/build/
 /app/src-tauri/gen/android/.gradle/

@@ -44,6 +44,11 @@ interface Etiquette {
   couleur?: string | null;
   /** Étiquette de séparation entre deux groupes (porte le nom du groupe dans `nom`). */
   separateur?: boolean;
+  /**
+   * URL encodée dans le QR au lieu d'un simple code (étiquette « catégorie » :
+   * ouvre la liste scannable de la catégorie). Toujours un QR, jamais un code-barres.
+   */
+  lien?: string;
 }
 
 /** Ordre d'impression. */
@@ -118,6 +123,12 @@ function cheminSymbole(code: string, symbole: Options["symbole"]): string {
   return symbole === "qr" ? `/qr/${c}.svg?taille=300` : `/code128/${c}.svg?texte=0`;
 }
 
+/** Chemin de l'image du symbole d'une étiquette (QR d'URL pour les catégories). */
+function symboleEtiquette(e: Etiquette, symbole: Options["symbole"]): string {
+  if (e.lien) return `/qr.svg?texte=${encodeURIComponent(e.lien)}&taille=300`;
+  return cheminSymbole(e.code, symbole);
+}
+
 /** Catégorie avec une pastille de sa couleur (imprimée en couleur si l'imprimante le permet). */
 function categorieEtiquette(nom: string, couleur: string | null | undefined): HTMLElement {
   const pastille = h("span", { class: "pastille-categorie" });
@@ -138,19 +149,28 @@ function construireEtiquette(e: Etiquette, o: Options, f: Format, images: Map<st
       h("div", { class: "separateur-nom" }, e.couleur ? pastille : null, h("span", null, e.nom)),
     );
   }
-  const img = h("img", { class: `symbole ${o.symbole}`, alt: e.code, src: images.get(e.code) ?? "" });
-  const paysage = o.symbole === "qr" && f.largeur >= f.hauteur * 1.3;
+  // Une étiquette « catégorie » encode une URL (liste scannable) : toujours un QR,
+  // le nom de la catégorie à la place du code, jamais de code-barres.
+  const estLien = !!e.lien;
+  const sym = estLien ? "qr" : o.symbole;
+  const img = h("img", { class: `symbole ${sym}`, alt: e.nom || e.code, src: images.get(e.code) ?? "" });
+  const paysage = sym === "qr" && f.largeur >= f.hauteur * 1.3;
+  const pastille = () => {
+    const p = h("span", { class: "pastille-categorie" });
+    if (e.couleur) p.style.backgroundColor = e.couleur;
+    return p;
+  };
   return h(
     "div",
-    { class: `etiquette ${paysage ? "paysage" : "portrait"} ${o.symbole}` },
+    { class: `etiquette ${paysage ? "paysage" : "portrait"} ${sym}${estLien ? " etiquette-categorie-qr" : ""}` },
     img,
     h(
       "div",
       { class: "etiquette-texte" },
-      o.nom && e.nom ? h("div", { class: "etiquette-nom" }, e.nom) : null,
-      o.texteCode ? h("div", { class: "etiquette-code" }, e.code) : null,
-      e.categorie ? categorieEtiquette(e.categorie, e.couleur) : null,
-      e.detail ? h("div", { class: "etiquette-detail" }, e.detail) : null,
+      (o.nom || estLien) && e.nom ? h("div", { class: "etiquette-nom" }, estLien && e.couleur ? pastille() : null, h("span", null, e.nom)) : null,
+      !estLien && o.texteCode ? h("div", { class: "etiquette-code" }, e.code) : null,
+      !estLien && e.categorie ? categorieEtiquette(e.categorie, e.couleur) : null,
+      estLien ? h("div", { class: "etiquette-detail" }, t("etiquettes.categorie_qr_detail")) : e.detail ? h("div", { class: "etiquette-detail" }, e.detail) : null,
     ),
   );
 }
@@ -365,6 +385,22 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     void apercu();
   };
 
+  // Étiquettes « catégorie » : un QR qui, scanné, ouvre la liste des articles de la
+  // catégorie (page Stock filtrée) où chacun s'ajoute ou se retire. Pour tout utilisateur.
+  type Cat = (typeof etat.categories)[number];
+  const etiquetteCategorie = (c: Cat): Etiquette => ({
+    code: `cat:${c.id}`,
+    nom: c.nom,
+    detail: "",
+    couleur: c.couleur,
+    lien: `${window.location.origin}/#/stock?categorie_id=${c.id}`,
+  });
+  const ajouterCategorie = (c: Cat) => {
+    selection.set(`cat:${c.id}`, etiquetteCategorie(c));
+    majSelection();
+    void apercu();
+  };
+
   const recherche = h("input", { type: "search", placeholder: t("etiquettes.ajouter_produit"), "data-scan": "1" });
   const suggestions = h("div", { class: "liste-produits compacte" });
   recherche.addEventListener(
@@ -523,6 +559,36 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     if (panneauFiltres.open) void compterFiltre();
   });
 
+  // ---------------------------------------------------- QR par catégorie
+  const panneauCategories = h(
+    "details",
+    { class: "ajout-filtre ajout-categories" },
+    h("summary", null, t("etiquettes.qr_categories")),
+    h("p", { class: "discret petit" }, t("etiquettes.qr_categories_aide")),
+    etat.categories.length
+      ? h(
+          "div",
+          { class: "ligne wrap" },
+          ...etat.categories.map((c) => {
+            const b = h("button", { class: "btn btn-petit", type: "button", on: { click: () => ajouterCategorie(c) } });
+            if (c.couleur) {
+              const pa = h("span", { class: "pastille-categorie" });
+              pa.style.backgroundColor = c.couleur;
+              b.append(pa);
+            }
+            b.append(c.nom);
+            return b;
+          }),
+          h(
+            "button",
+            { class: "btn btn-petit btn-primaire", type: "button", on: { click: () => etat.categories.forEach((c) => ajouterCategorie(c)) } },
+            icone("plus"),
+            t("etiquettes.toutes_categories_qr"),
+          ),
+        )
+      : h("p", { class: "discret petit" }, t("etiquettes.aucune_categorie")),
+  );
+
   // ------------------------------------------------------------ Aperçu
   const zoneApercu = h("div", { class: "apercu-etiquettes" });
   const styleApercu = h("style");
@@ -604,15 +670,17 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   };
 
   /** Charge les images manquantes (en parallèle, par lots). */
-  const chargerImages = async (codes: string[]) => {
-    const manquants = [...new Set(codes)].filter((c) => !images.has(c));
-    for (let i = 0; i < manquants.length; i += 12) {
+  const chargerImages = async (etiquettes: Etiquette[]) => {
+    const manquants = new Map<string, Etiquette>();
+    for (const e of etiquettes) if (!images.has(e.code) && !manquants.has(e.code)) manquants.set(e.code, e);
+    const liste = [...manquants.values()];
+    for (let i = 0; i < liste.length; i += 12) {
       await Promise.all(
-        manquants.slice(i, i + 12).map(async (c) => {
+        liste.slice(i, i + 12).map(async (e) => {
           try {
-            images.set(c, await urlImage(cheminSymbole(c, o.symbole)));
+            images.set(e.code, await urlImage(symboleEtiquette(e, o.symbole)));
           } catch {
-            images.set(c, "");
+            images.set(e.code, "");
           }
         }),
       );
@@ -632,7 +700,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     pageApercu = Math.min(Math.max(0, pageApercu), toutes.length - 1);
     const page = toutes[pageApercu] ?? { groupe: null, cases: [] };
     const visibles = f.type === "planche" ? page.cases : page.cases.slice(0, 12);
-    await chargerImages(visibles.filter((e): e is Etiquette => !!e && !e.separateur).map((e) => e.code));
+    await chargerImages(visibles.filter((e): e is Etiquette => !!e && !e.separateur));
     if (g !== generationApercu) return;
     styleApercu.textContent = `.apercu-etiquettes .etiquette { width: ${f.largeur}mm; height: ${f.hauteur}mm; }`;
     const total = toutes.reduce((n, p) => n + p.cases.filter((e) => e && !e.separateur).length, 0);
@@ -679,7 +747,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
       const f = formatEffectif(o);
       const retenues = pagesAImprimer(pages());
       if (!retenues.length) throw new Error(t("etiquettes.plage_vide"));
-      await chargerImages(retenues.flatMap((p) => p.cases).filter((e): e is Etiquette => !!e && !e.separateur).map((e) => e.code));
+      await chargerImages(retenues.flatMap((p) => p.cases).filter((e): e is Etiquette => !!e && !e.separateur));
       document.getElementById("zone-impression")?.remove();
       const style = h("style", { id: "style-impression" });
       style.textContent = styleImpression(f);
@@ -730,6 +798,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
           suggestions,
           h("div", { class: "ligne wrap" }, tousLesProduits, vider),
           panneauFiltres,
+          panneauCategories,
           peut("utilisateur")
             ? h("div", { class: "ligne wrap" }, nbVierges, genererVierges, h("small", { class: "aide" }, t("etiquettes.vierges_aide")))
             : null,

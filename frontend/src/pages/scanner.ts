@@ -7,6 +7,7 @@ import { fenetre, h, icone, occupe, remplacer, toast, toastErreur } from "../dom
 import { bus, ecrireLocal, lireLocal, peut } from "../etat";
 import { nombre, t } from "../i18n";
 import type { Parametres } from "../main";
+import { allerA } from "../navigation";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
 import {
   appairageActif,
@@ -21,6 +22,16 @@ import {
 import type { Produit } from "../types";
 
 type ActionRafale = "entree" | "sortie" | "comptage";
+
+/**
+ * QR d'une page de l'application (étiquette « catégorie » qui ouvre la liste
+ * scannable, etc.) : renvoie la route interne à ouvrir, sinon `null`.
+ */
+function routeDepuisQr(brut: string): string | null {
+  const m = /#\/([^\s#]+)$/.exec(brut.trim());
+  if (!m) return null;
+  return /^(stock|produit|historique|etiquettes)(?:[/?]|$)/.test(m[1]) ? m[1] : null;
+}
 
 /** Ligne du mode rafale. */
 interface LigneRafale {
@@ -306,6 +317,12 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
   // ------------------------------------------------------------ Entrées
 
   const traiter = async (brut: string, ficheSeulement = false): Promise<string | void> => {
+    // QR d'une page de l'app (catégorie, fiche…) : on ouvre la page directement.
+    const route = routeDepuisQr(brut);
+    if (route) {
+      allerA(route);
+      return;
+    }
     const code = normaliserCode(brut);
     if (!code) return;
     saisie.value = "";
