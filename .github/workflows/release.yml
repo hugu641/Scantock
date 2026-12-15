@@ -199,6 +199,11 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
       - uses: docker/build-push-action@v6
+        env:
+          # N'uploade pas l'artefact « *.dockerbuild » (il casse le download-artifact
+          # groupé du job de publication).
+          DOCKER_BUILD_RECORD_UPLOAD: false
+          DOCKER_BUILD_SUMMARY: false
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -223,4 +228,10 @@ jobs:
         with:
           name: Scantock ${{ github.ref_name }}
           generate_release_notes: true
-          files: artefacts/**/*
+          files: |
+            artefacts/**/*.exe
+            artefacts/**/*.msi
+            artefacts/**/*.AppImage
+            artefacts/**/*.deb
+            artefacts/**/*.apk
+            artefacts/**/scantock-server-*.tar.gz
