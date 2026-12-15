@@ -1077,7 +1077,9 @@ async fn produits_categorie_distante(
             ..Default::default()
         })
         .await?;
-    Ok(Json(json!({ "categorie": categorie, "produits": produits })))
+    Ok(Json(
+        json!({ "categorie": categorie, "produits": produits }),
+    ))
 }
 
 /// Listes nécessaires au formulaire de création sur le téléphone.
