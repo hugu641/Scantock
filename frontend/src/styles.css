@@ -2659,3 +2659,57 @@ pre.exemple {
 .lien-bouton:hover {
   color: var(--primaire-fonce);
 }
+
+/* Invitation à ajouter l'application à l'écran d'accueil (téléphone, navigateur) */
+.invite-installation {
+  position: fixed;
+  z-index: 40;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 0.6rem);
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.7rem 0.4rem 0.7rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--bordure);
+  border-radius: var(--rayon);
+  box-shadow: 0 6px 24px rgb(15 23 42 / 22%);
+}
+.invite-icone {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+.invite-texte {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  line-height: 1.25;
+}
+.invite-fermer {
+  grid-column: 3;
+  grid-row: 1;
+}
+.invite-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  padding-right: 0.35rem;
+}
+.invite-actions .btn {
+  flex: 1;
+}
+.installer-etapes ol {
+  padding-left: 1.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.icone-inline {
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: -0.2em;
+}

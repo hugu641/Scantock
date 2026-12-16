@@ -32,6 +32,7 @@ import { appliquerTheme } from "./theme";
 import { allerA } from "./navigation";
 import { arreterTempsReel, demarrerTempsReel, etatConnexion, type EtatConnexion } from "./temps-reel";
 import { demarrerNotificationsApp } from "./notifications-app";
+import { proposerInstallation } from "./installer-app";
 import type { InfoConnexion, Statut, Utilisateur } from "./types";
 import { pageConnexion } from "./pages/connexion";
 import { pageDemarrage } from "./pages/demarrage";
@@ -241,7 +242,9 @@ async function lancerApplication(): Promise<void> {
   detacherClavier = ecouterScannerClavier((code) => recevoirCode(code));
   afficherRoute();
   // Nouveau compte : visite guidée automatique.
-  void tutorielSiNouveau();
+  // Puis, sur le navigateur d'un téléphone, propose d'ajouter le raccourci à l'écran
+  // d'accueil (après la visite guidée éventuelle, pour ne pas les superposer).
+  void tutorielSiNouveau().then(proposerInstallation);
 }
 
 // --------------------------------------------------------------- Événements
