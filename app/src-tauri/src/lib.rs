@@ -410,6 +410,171 @@ async fn ws_fermer(etat: State<'_, EtatApp>) -> Resultat<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------ Arrière-plan (PC)
+
+/// Réaffiche la fenêtre principale (depuis l'icône, une alerte ou un second lancement).
+#[cfg(desktop)]
+fn montrer_principale(app: &tauri::AppHandle, route: Option<&str>) {
+    use tauri::{Emitter, Manager};
+    if let Some(f) = app.get_webview_window("main") {
+        let _ = f.show();
+        let _ = f.unminimize();
+        let _ = f.set_focus();
+        if let Some(r) = route {
+            let _ = app.emit("scantock-aller", r.to_string());
+        }
+    }
+}
+
+#[tauri::command]
+fn ouvrir_principale(app: tauri::AppHandle, route: Option<String>) {
+    #[cfg(desktop)]
+    montrer_principale(&app, route.as_deref());
+    #[cfg(not(desktop))]
+    let _ = (app, route);
+}
+
+/// Crée (ou remplace) une petite fenêtre sans bordure, toujours au premier plan, dans le
+/// coin bas-droit de l'écran. Ce n'est pas une notification Windows : le mode
+/// « Ne pas déranger » ne peut donc pas la masquer.
+#[cfg(desktop)]
+fn fenetre_coin(
+    app: &tauri::AppHandle,
+    etiquette: &str,
+    page: &str,
+    largeur: f64,
+    hauteur: f64,
+    decalage_bas: f64,
+) -> Result<(), String> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(ancienne) = app.get_webview_window(etiquette) {
+        let _ = ancienne.destroy();
+    }
+    let (x, y) = match app.primary_monitor() {
+        Ok(Some(m)) => {
+            let echelle = m.scale_factor();
+            let pos = m.position();
+            let taille = m.size();
+            (
+                f64::from(pos.x) / echelle + f64::from(taille.width) / echelle - largeur - 16.0,
+                f64::from(pos.y) / echelle + f64::from(taille.height) / echelle
+                    - hauteur
+                    - decalage_bas,
+            )
+        }
+        _ => (100.0, 100.0),
+    };
+    WebviewWindowBuilder::new(app, etiquette, WebviewUrl::App(page.into()))
+        .title("Scantock")
+        .inner_size(largeur, hauteur)
+        .position(x, y)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .shadow(true)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn encoder(texte: &str) -> String {
+    let mut sortie = String::new();
+    for o in texte.bytes() {
+        if o.is_ascii_alphanumeric() || b"-_.~".contains(&o) {
+            sortie.push(o as char);
+        } else {
+            sortie.push_str(&format!("%{o:02X}"));
+        }
+    }
+    sortie
+}
+
+/// Alerte « maison » : disparaît après 10 s, ou au clic (qui ouvre l'application).
+#[tauri::command]
+fn afficher_alerte(app: tauri::AppHandle, titre: String, corps: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        let page = format!("alerte.html?t={}&c={}", encoder(&titre), encoder(&corps));
+        fenetre_coin(&app, "alerte", &page, 360.0, 96.0, 120.0)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, titre, corps);
+        Ok(())
+    }
+}
+
+/// Petit carré « alerte » en bas de l'écran tant qu'il manque du stock ; 0 le retire.
+#[tauri::command]
+fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if nombre == 0 {
+            if let Some(f) = app.get_webview_window("pastille") {
+                let _ = f.destroy();
+            }
+            return Ok(());
+        }
+        fenetre_coin(
+            &app,
+            "pastille",
+            &format!("pastille.html?n={nombre}"),
+            56.0,
+            56.0,
+            56.0,
+        )
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, nombre);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn fermer_fenetre(app: tauri::AppHandle, etiquette: String) {
+    use tauri::Manager;
+    if let Some(f) = app.get_webview_window(&etiquette) {
+        let _ = f.destroy();
+    }
+}
+
+#[cfg(desktop)]
+fn installer_icone(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let ouvrir = MenuItem::with_id(app, "ouvrir", "Ouvrir Scantock", true, None::<&str>)?;
+    let quitter = MenuItem::with_id(app, "quitter", "Quitter", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&ouvrir, &quitter])?;
+    let mut icone = TrayIconBuilder::new()
+        .tooltip("Scantock")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, ev| match ev.id.as_ref() {
+            "ouvrir" => montrer_principale(app, None),
+            "quitter" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|icone, ev| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                montrer_principale(icone.app_handle(), None);
+            }
+        });
+    if let Some(i) = app.default_window_icon() {
+        icone = icone.icon(i.clone());
+    }
+    icone.build(app)?;
+    Ok(())
+}
+
 // ------------------------------------------------------------ Démarrage
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -423,7 +588,38 @@ pub fn run() {
         )
         .try_init();
 
-    let constructeur = tauri::Builder::default()
+    let constructeur = tauri::Builder::default();
+    #[cfg(desktop)]
+    let constructeur = constructeur
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            montrer_principale(app, None);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--arriere-plan"]),
+        ))
+        .setup(|app| {
+            installer_icone(app)?;
+            // Lancé par Windows au démarrage de la session : on reste discret.
+            if std::env::args().any(|a| a == "--arriere-plan") {
+                use tauri::Manager;
+                if let Some(f) = app.get_webview_window("main") {
+                    let _ = f.hide();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|fenetre, ev| {
+            // Fermer la fenêtre principale la masque : l'application reste active en
+            // arrière-plan (icône près de l'horloge) pour continuer à alerter.
+            if fenetre.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                    api.prevent_close();
+                    let _ = fenetre.hide();
+                }
+            }
+        });
+    let constructeur = constructeur
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(EtatApp::default());
@@ -440,6 +636,10 @@ pub fn run() {
             decouvrir_serveurs,
             requete_native,
             installer_mise_a_jour,
+            ouvrir_principale,
+            afficher_alerte,
+            maj_pastille,
+            fermer_fenetre,
             sonder_serveur,
             ws_connecter,
             ws_envoyer,

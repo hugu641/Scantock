@@ -4,6 +4,7 @@
 import { api } from "./api";
 import { fenetre, h, icone, toast } from "./dom";
 import { bus, ecrireLocal, lireLocal } from "./etat";
+import { allerA } from "./navigation";
 import { nombre, t } from "./i18n";
 import { ecouterNatif, estAndroid, estTauri, natif, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
 
@@ -57,9 +58,44 @@ export function demarrerNotificationsApp(): void {
     // Toujours visible dans l'application, même si l'OS masque la notification système.
     toast(`${titre} — ${corps}`, a.rupture ? "erreur" : "info", 6000);
     void notifier(titre, corps);
+    // PC : alerte dessinée par Scantock, que le mode « Ne pas déranger » de Windows ne masque pas.
+    if (surPc) void natif.afficherAlerte(titre, corps).catch(() => undefined);
   });
 
+  if (surPc) demarrerModePc();
+
   void verifierMajApp();
+}
+
+const surPc = estTauri && !estAndroid;
+
+/** Rafraîchit la pastille « alerte » : nombre d'articles en manque. */
+async function majPastille(): Promise<void> {
+  try {
+    const liste = await api<unknown[]>("GET", "/produits?stock_bas=true");
+    await natif.majPastille(liste.length);
+  } catch {
+    /* hors ligne : on garde l'état précédent */
+  }
+}
+
+/** Application PC : démarrage automatique, pastille d'alerte, navigation depuis les alertes. */
+function demarrerModePc(): void {
+  // Activé par défaut à la première utilisation (désactivable dans les réglages).
+  if (lireLocal("pc:autostart-init") !== "1") {
+    ecrireLocal("pc:autostart-init", "1");
+    void natif.definirDemarrageAuto(true).catch(() => undefined);
+  }
+  void ecouterNatif<string>("scantock-aller", (route) => allerA(route));
+  let minuteur: number | undefined;
+  const differe = () => {
+    window.clearTimeout(minuteur);
+    minuteur = window.setTimeout(() => void majPastille(), 1500);
+  };
+  bus.on("ws:produit", differe);
+  bus.on("ws:alerte_stock", differe);
+  window.setInterval(() => void majPastille(), 5 * 60 * 1000);
+  void majPastille();
 }
 
 /** Vrai si `distante` est une version strictement plus récente que `locale`. */

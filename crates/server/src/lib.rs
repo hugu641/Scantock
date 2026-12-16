@@ -16,6 +16,7 @@ pub mod ia;
 pub mod import_assistant;
 pub mod maj;
 pub mod push;
+pub mod recherche;
 pub mod reseau;
 pub mod statique;
 pub mod tls;

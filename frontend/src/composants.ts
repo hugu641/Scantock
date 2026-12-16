@@ -310,6 +310,29 @@ export function formulaireProduit(
     placeholder: t("produit.codes_secondaires_aide"),
     props: { value: initial ? initial.codes.filter((c) => c !== initial.code).join("\n") : "" },
   });
+  const suggestion = h("p", { class: "suggestion-code petit", hidden: true });
+  // Article inconnu : on pré-remplit le formulaire d'après le code-barres (à vérifier).
+  if (creation && /^\d{6,14}$/.test(code.value) && !nom.value) {
+    suggestion.hidden = false;
+    suggestion.textContent = t("produit.recherche_en_cours");
+    void api<{ suggestion: { nom: string; description: string; marque: string; source: string } | null }>(
+      "GET",
+      `/recherche-code/${encodeURIComponent(code.value)}`,
+    )
+      .then((r) => {
+        const s = r.suggestion;
+        if (!s || nom.value) {
+          suggestion.hidden = true;
+          return;
+        }
+        nom.value = s.marque && !s.nom.toLowerCase().includes(s.marque.toLowerCase()) ? `${s.nom} — ${s.marque}` : s.nom;
+        if (!description.value) description.value = s.description;
+        suggestion.textContent = t("produit.recherche_trouve", { source: s.source });
+      })
+      .catch(() => {
+        suggestion.hidden = true;
+      });
+  }
   const zoneChamps = h("div", { class: "champs-perso" });
   const ajouterChamp = (c: Champ) => zoneChamps.appendChild(ligneChamp(c, (el) => el.remove()));
   (initial?.champs ?? []).forEach(ajouterChamp);
@@ -385,6 +408,7 @@ export function formulaireProduit(
         },
       },
     },
+    suggestion,
     champ(t("produit.nom"), nom),
     h(
       "div",

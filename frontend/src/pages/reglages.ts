@@ -719,6 +719,14 @@ function sectionApplication(): HTMLElement {
           h("span", null, t("reglages.notifs_rupture"), h("br"), h("small", { class: "discret" }, t("reglages.notifs_rupture_aide"))),
         );
       })(),
+      !estMobileTauri
+        ? (() => {
+            const auto = h("input", { type: "checkbox" });
+            void natif.demarrageAuto().then((v) => (auto.checked = v)).catch(() => undefined);
+            auto.addEventListener("change", () => void natif.definirDemarrageAuto(auto.checked).catch(() => undefined));
+            return h("label", { class: "case" }, auto, h("span", null, t("reglages.demarrage_auto"), h("br"), h("small", { class: "discret" }, t("reglages.demarrage_auto_aide"))));
+          })()
+        : null,
       h(
         "button",
         {

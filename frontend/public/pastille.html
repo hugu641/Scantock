@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Scantock</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: system-ui, "Segoe UI", sans-serif; }
+      button { width: 100%; height: 100%; border: 0; border-radius: 12px; background: #f59e0b; color: #1f2937; cursor: pointer; display: grid; place-items: center; position: relative; }
+      svg { width: 30px; height: 30px; }
+      i { position: absolute; top: 2px; right: 4px; font-style: normal; font-size: 12px; font-weight: 700; background: #dc2626; color: #fff; border-radius: 9px; min-width: 18px; padding: 0 4px; line-height: 18px; }
+    </style>
+  </head>
+  <body>
+    <button id="b" title="Articles en manque" aria-label="Articles en manque">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>
+      <i id="n"></i>
+    </button>
+    <script src="pastille.js"></script>
+  </body>
+</html>

@@ -69,6 +69,10 @@ export const natif = {
   wsConnecter: (url: string, empreinte: string | null) => invoquer<void>("ws_connecter", { url, empreinte }),
   wsEnvoyer: (texte: string) => invoquer<void>("ws_envoyer", { texte }),
   wsFermer: () => invoquer<void>("ws_fermer"),
+  afficherAlerte: (titre: string, corps: string) => invoquer<void>("afficher_alerte", { titre, corps }),
+  majPastille: (nombre: number) => invoquer<void>("maj_pastille", { nombre }),
+  demarrageAuto: () => invoquer<boolean>("plugin:autostart|is_enabled"),
+  definirDemarrageAuto: (actif: boolean) => invoquer<void>(actif ? "plugin:autostart|enable" : "plugin:autostart|disable"),
   installerMiseAJour: (url: string) => invoquer<void>("installer_mise_a_jour", { url }),
 };
 

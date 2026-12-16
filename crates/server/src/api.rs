@@ -202,6 +202,7 @@ pub fn routes() -> Router<Etat> {
         )
         .route("/push/test", post(tester_push))
         .route("/previsions", get(previsions))
+        .route("/recherche-code/{code}", get(recherche_code))
         .route("/ia/conseils", post(conseils_ia))
         .route(
             "/mise-a-jour",
@@ -823,6 +824,26 @@ async fn modifier_reglages(
 // ------------------------------------------------------ Prévisions et IA
 
 /// Consommation estimée de chaque article (limitée aux emplacements autorisés).
+/// Suggestion de fiche pour un code-barres inconnu (bases ouvertes). Désactivable.
+async fn recherche_code(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(code): PathFr<String>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Utilisateur)?;
+    let actif = etat
+        .base
+        .reglages()
+        .await?
+        .get("recherche_code")
+        .is_none_or(|v| v != "0");
+    if !actif {
+        return Ok(Json(json!({ "suggestion": null })));
+    }
+    let s = crate::recherche::chercher(code.trim()).await;
+    Ok(Json(json!({ "suggestion": s })))
+}
+
 async fn previsions(
     State(etat): State<Etat>,
     auth: Auth,

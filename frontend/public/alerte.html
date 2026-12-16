@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Scantock</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, "Segoe UI", sans-serif; }
+      body { display: flex; align-items: stretch; background: #1f2937; color: #fff; cursor: pointer; border-left: 6px solid #f59e0b; box-sizing: border-box; user-select: none; }
+      .corps { padding: 12px 14px; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; }
+      b { font-size: 15px; } span { font-size: 13px; opacity: 0.9; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+      .barre { position: absolute; left: 0; bottom: 0; height: 3px; background: #f59e0b; width: 100%; animation: fin 10s linear forwards; }
+      @keyframes fin { to { width: 0; } }
+    </style>
+  </head>
+  <body>
+    <div class="corps"><b id="t"></b><span id="c"></span></div>
+    <div class="barre"></div>
+    <script src="alerte.js"></script>
+  </body>
+</html>
