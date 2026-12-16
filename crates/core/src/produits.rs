@@ -274,6 +274,20 @@ async fn ecrire_champs(
     Ok(())
 }
 
+/// Ajoute la restriction « seulement ces emplacements » à une requête.
+pub(crate) fn clause_portee(qb: &mut QueryBuilder<Sqlite>, colonne: &str, portee: &[i64]) {
+    if portee.is_empty() {
+        qb.push(" AND 0");
+        return;
+    }
+    qb.push(format!(" AND {colonne} IN ("));
+    let mut liste = qb.separated(", ");
+    for id in portee {
+        liste.push_bind(*id);
+    }
+    liste.push_unseparated(")");
+}
+
 impl Base {
     /// Liste des produits avec filtres et tri.
     pub async fn produits(&self, f: &FiltreProduits) -> Resultat<Vec<Produit>> {
@@ -297,6 +311,9 @@ impl Base {
         }
         if f.stock_bas == Some(true) {
             qb.push(" AND p.seuil_min > 0 AND p.quantite <= p.seuil_min");
+        }
+        if let Some(portee) = &f.portee {
+            clause_portee(&mut qb, "p.emplacement_id", portee);
         }
         // Le tri est choisi dans une liste fermée : aucune injection possible.
         let colonne = match f.tri.as_deref() {

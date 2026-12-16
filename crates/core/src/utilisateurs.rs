@@ -63,6 +63,8 @@ fn depuis_ligne((id, nom, role, cree_le): LigneUtilisateur) -> Utilisateur {
         nom,
         role: Role::depuis_str(&role).unwrap_or(Role::Lecture),
         cree_le,
+        restreint: false,
+        emplacements: Vec::new(),
     }
 }
 
@@ -81,7 +83,58 @@ impl Base {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(lignes.into_iter().map(depuis_ligne).collect())
+        self.avec_portees(lignes.into_iter().map(depuis_ligne).collect())
+            .await
+    }
+
+    /// Renseigne l'accès limité par emplacement de chaque utilisateur.
+    async fn avec_portees(&self, mut liste: Vec<Utilisateur>) -> Resultat<Vec<Utilisateur>> {
+        let restreints: Vec<(i64, i64)> = sqlx::query_as("SELECT id, restreint FROM utilisateurs")
+            .fetch_all(&self.pool)
+            .await?;
+        let acces: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT utilisateur_id, emplacement_id FROM utilisateur_emplacements ORDER BY emplacement_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for u in &mut liste {
+            u.restreint = restreints.iter().any(|(id, r)| *id == u.id && *r != 0);
+            u.emplacements = acces
+                .iter()
+                .filter(|(id, _)| *id == u.id)
+                .map(|(_, e)| *e)
+                .collect();
+        }
+        Ok(liste)
+    }
+
+    /// Enregistre l'accès limité d'un utilisateur (si demandé).
+    async fn ecrire_portee(&self, id: i64, d: &DonneesUtilisateur) -> Resultat<()> {
+        if let Some(r) = d.restreint {
+            sqlx::query("UPDATE utilisateurs SET restreint = ? WHERE id = ?")
+                .bind(i64::from(r))
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+        }
+        if let Some(liste) = &d.emplacements {
+            sqlx::query("DELETE FROM utilisateur_emplacements WHERE utilisateur_id = ?")
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            for e in liste {
+                // Un emplacement inexistant est ignoré (clé étrangère).
+                sqlx::query(
+                    "INSERT OR IGNORE INTO utilisateur_emplacements (utilisateur_id, emplacement_id) \
+                     SELECT ?, id FROM emplacements WHERE id = ?",
+                )
+                .bind(id)
+                .bind(e)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Un utilisateur par identifiant.
@@ -91,9 +144,10 @@ impl Base {
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
-        ligne
+        let u = ligne
             .map(depuis_ligne)
-            .ok_or_else(|| Erreur::introuvable("Utilisateur introuvable"))
+            .ok_or_else(|| Erreur::introuvable("Utilisateur introuvable"))?;
+        Ok(self.avec_portees(vec![u]).await?.remove(0))
     }
 
     /// Vrai si l'utilisateur a déjà vu (ou passé) le tutoriel.
@@ -141,6 +195,7 @@ impl Base {
         .await
         .map_err(|e| Erreur::depuis_sqlx(e, "Un utilisateur porte déjà ce nom"))?
         .last_insert_rowid();
+        self.ecrire_portee(id, d).await?;
         self.utilisateur(id).await
     }
 
@@ -180,6 +235,7 @@ impl Base {
             .execute(&self.pool)
             .await
             .map_err(|e| Erreur::depuis_sqlx(e, "Un utilisateur porte déjà ce nom"))?;
+        self.ecrire_portee(id, d).await?;
         if let Some(pin) = d.pin.clone().filter(|p| !p.is_empty()) {
             valider_pin(&pin)?;
             let hash = hacher_pin(pin).await?;
@@ -257,7 +313,8 @@ impl Base {
         .bind(maintenant())
         .fetch_optional(&self.pool)
         .await?;
-        ligne.map(depuis_ligne).ok_or(Erreur::NonAuthentifie)
+        let u = ligne.map(depuis_ligne).ok_or(Erreur::NonAuthentifie)?;
+        Ok(self.avec_portees(vec![u]).await?.remove(0))
     }
 
     /// Ferme une session (déconnexion).

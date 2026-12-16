@@ -94,6 +94,12 @@ fn filtrer(qb: &mut QueryBuilder<'_, Sqlite>, f: &FiltreMouvements) {
         };
         qb.push(" AND date <= ").push_bind(borne);
     }
+    if let Some(portee) = &f.portee {
+        // Seuls les mouvements d'articles rangés dans les emplacements autorisés.
+        qb.push(" AND produit_id IN (SELECT id FROM produits WHERE 1 = 1");
+        crate::produits::clause_portee(qb, "emplacement_id", portee);
+        qb.push(")");
+    }
     if let Some(q) = f.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
         let motif = format!("%{}%", q.replace(['%', '_'], ""));
         qb.push(" AND (produit_nom LIKE ")
@@ -265,31 +271,46 @@ impl Base {
 
     /// Statistiques pour le tableau de bord.
     pub async fn tableau_de_bord(&self) -> Resultat<TableauDeBord> {
-        let (nb_produits, quantite_totale, valeur_stock): (i64, f64, f64) = sqlx::query_as(
-            "SELECT COUNT(*), COALESCE(SUM(quantite), 0.0), \
-             COALESCE(SUM(quantite * COALESCE(prix_achat, 0)), 0.0) FROM produits",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        let nb_stock_bas: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM produits WHERE seuil_min > 0 AND quantite <= seuil_min",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        let nb_ruptures: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM produits WHERE quantite <= 0")
-                .fetch_one(&self.pool)
-                .await?;
+        self.tableau_de_bord_pour(None).await
+    }
+
+    /// Statistiques limitées aux emplacements autorisés (`None` = tout).
+    pub async fn tableau_de_bord_pour(&self, portee: Option<Vec<i64>>) -> Resultat<TableauDeBord> {
+        let compter = |complement: &'static str| {
+            let portee = portee.clone();
+            async move {
+                let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!(
+                    "SELECT COUNT(*), COALESCE(SUM(quantite), 0.0), \
+                     COALESCE(SUM(quantite * COALESCE(prix_achat, 0)), 0.0) \
+                     FROM produits WHERE 1 = 1{complement}"
+                ));
+                if let Some(p) = &portee {
+                    crate::produits::clause_portee(&mut qb, "emplacement_id", p);
+                }
+                let r: (i64, f64, f64) = qb.build_query_as().fetch_one(&self.pool).await?;
+                Ok::<_, Erreur>(r)
+            }
+        };
+        let (nb_produits, quantite_totale, valeur_stock) = compter("").await?;
+        let nb_stock_bas = compter(" AND seuil_min > 0 AND quantite <= seuil_min")
+            .await?
+            .0;
+        let nb_ruptures = compter(" AND quantite <= 0").await?.0;
         let aujourdhui = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        let mouvements_aujourdhui: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM mouvements WHERE date >= ?")
-                .bind(aujourdhui)
-                .fetch_one(&self.pool)
-                .await?;
+        let mut qm: QueryBuilder<Sqlite> =
+            QueryBuilder::new("SELECT COUNT(*) FROM mouvements WHERE date >= ");
+        qm.push_bind(aujourdhui);
+        if let Some(p) = &portee {
+            qm.push(" AND produit_id IN (SELECT id FROM produits WHERE 1 = 1");
+            crate::produits::clause_portee(&mut qm, "emplacement_id", p);
+            qm.push(")");
+        }
+        let mouvements_aujourdhui: i64 = qm.build_query_scalar().fetch_one(&self.pool).await?;
         let mut alertes = self
             .produits(&crate::modeles::FiltreProduits {
                 stock_bas: Some(true),
                 tri: Some("quantite".into()),
+                portee: portee.clone(),
                 ..Default::default()
             })
             .await?;
@@ -297,6 +318,7 @@ impl Base {
         let derniers_mouvements = self
             .mouvements(&FiltreMouvements {
                 limite: Some(10),
+                portee: portee.clone(),
                 ..Default::default()
             })
             .await?

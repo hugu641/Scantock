@@ -2798,3 +2798,60 @@ pre.exemple {
 .maj-etat {
   margin-top: 0.5rem;
 }
+
+/* Page « En manque » */
+.manque-resume {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.manque-chiffre {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.6rem;
+  border-radius: 12px;
+  background: rgb(245 158 11 / 14%);
+}
+
+.manque-chiffre.rupture {
+  background: rgb(220 38 38 / 14%);
+}
+
+.manque-chiffre strong {
+  font-size: 1.6rem;
+  line-height: 1.1;
+}
+
+.manque-chiffre span {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.manque-quantite {
+  grid-column: 1 / -1;
+  font-weight: 600;
+  color: #b45309;
+}
+
+/* Accès limité par emplacement (formulaire utilisateur) */
+.acces-bloc {
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: rgb(128 128 128 / 8%);
+}
+
+.acces-emplacements {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.acces-emplacements[hidden],
+.acces-bloc[hidden] {
+  display: none;
+}

@@ -196,6 +196,9 @@ pub struct FiltreMouvements {
     pub q: Option<String>,
     pub limite: Option<i64>,
     pub decalage: Option<i64>,
+    /// Limite d'accès de l'utilisateur (renseignée par le serveur, jamais par le client).
+    #[serde(skip)]
+    pub portee: Option<Vec<i64>>,
 }
 
 /// Filtres de la liste des produits.
@@ -207,6 +210,9 @@ pub struct FiltreProduits {
     pub emplacement_id: Option<i64>,
     /// Ne garder que les produits sous le seuil.
     pub stock_bas: Option<bool>,
+    /// Limite d'accès de l'utilisateur (renseignée par le serveur, jamais par le client).
+    #[serde(skip)]
+    pub portee: Option<Vec<i64>>,
     /// Tri : `nom`, `quantite`, `modifie_le`, `code`, `valeur`.
     pub tri: Option<String>,
     /// Ordre : `asc` ou `desc`.
@@ -253,6 +259,32 @@ pub struct Utilisateur {
     pub nom: String,
     pub role: Role,
     pub cree_le: String,
+    /// Vrai si l'accès est limité à certains emplacements (jamais pour un admin).
+    #[serde(default)]
+    pub restreint: bool,
+    /// Emplacements visibles quand `restreint` est vrai.
+    #[serde(default)]
+    pub emplacements: Vec<i64>,
+}
+
+impl Utilisateur {
+    /// Emplacements accessibles : `None` = tous, `Some(liste)` = seulement ceux-là.
+    pub fn portee(&self) -> Option<Vec<i64>> {
+        if self.role == Role::Admin || !self.restreint {
+            None
+        } else {
+            Some(self.emplacements.clone())
+        }
+    }
+
+    /// L'utilisateur a-t-il le droit de voir / modifier ce qui se trouve à cet emplacement ?
+    /// Un article sans emplacement n'est visible que par ceux qui ont un accès complet.
+    pub fn peut_voir(&self, emplacement_id: Option<i64>) -> bool {
+        match self.portee() {
+            None => true,
+            Some(liste) => emplacement_id.is_some_and(|id| liste.contains(&id)),
+        }
+    }
 }
 
 /// Données pour créer / modifier un utilisateur.
@@ -263,6 +295,12 @@ pub struct DonneesUtilisateur {
     #[serde(default)]
     pub pin: Option<String>,
     pub role: Role,
+    /// Limiter l'accès aux emplacements listés (absent = inchangé).
+    #[serde(default)]
+    pub restreint: Option<bool>,
+    /// Emplacements visibles si l'accès est limité (absent = inchangé).
+    #[serde(default)]
+    pub emplacements: Option<Vec<i64>>,
 }
 
 /// Statistiques du tableau de bord.

@@ -33,12 +33,14 @@ import { allerA } from "./navigation";
 import { arreterTempsReel, demarrerTempsReel, etatConnexion, type EtatConnexion } from "./temps-reel";
 import { demarrerNotificationsApp } from "./notifications-app";
 import { proposerInstallation } from "./installer-app";
+import { proposerPush } from "./notifications-push";
 import type { InfoConnexion, Statut, Utilisateur } from "./types";
 import { pageConnexion } from "./pages/connexion";
 import { pageDemarrage } from "./pages/demarrage";
 import { pageAccueil } from "./pages/accueil";
 import { pageScanner } from "./pages/scanner";
 import { pageStock } from "./pages/stock";
+import { pageManque } from "./pages/manque";
 import { pageProduit } from "./pages/produit";
 import { pageHistorique } from "./pages/historique";
 import { pageEtiquettes } from "./pages/etiquettes";
@@ -63,6 +65,7 @@ const PAGES: Record<string, { page: Page; titre: string }> = {
   "": { page: pageAccueil, titre: "nav.accueil" },
   scanner: { page: pageScanner, titre: "nav.scanner" },
   stock: { page: pageStock, titre: "nav.stock" },
+  manque: { page: pageManque, titre: "nav.manque" },
   produit: { page: pageProduit, titre: "nav.produit" },
   historique: { page: pageHistorique, titre: "nav.historique" },
   etiquettes: { page: pageEtiquettes, titre: "nav.etiquettes" },
@@ -211,6 +214,7 @@ function navigation(): HTMLElement {
     { class: "navigation", "aria-label": t("nav.principale") },
     lienNav("", "accueil", t("nav.accueil")),
     lienNav("stock", "stock", t("nav.stock")),
+    lienNav("manque", "alerte", t("nav.manque")),
     lienNav("scanner", "scanner", t("nav.scanner"), "nav-scanner"),
     lienNav("historique", "historique", t("nav.historique")),
     // Liens supplémentaires visibles dans la barre latérale (grand écran).
@@ -244,7 +248,10 @@ async function lancerApplication(): Promise<void> {
   // Nouveau compte : visite guidée automatique.
   // Puis, sur le navigateur d'un téléphone, propose d'ajouter le raccourci à l'écran
   // d'accueil (après la visite guidée éventuelle, pour ne pas les superposer).
-  void tutorielSiNouveau().then(proposerInstallation);
+  void tutorielSiNouveau().then(() => {
+    proposerInstallation();
+    void proposerPush();
+  });
 }
 
 // --------------------------------------------------------------- Événements

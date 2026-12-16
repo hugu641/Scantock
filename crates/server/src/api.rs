@@ -47,6 +47,49 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for PathFr<
     }
 }
 
+/// Refus : l'article est dans un emplacement que l'utilisateur ne peut pas voir.
+fn hors_portee() -> ApiErreur {
+    ApiErreur::new(
+        StatusCode::FORBIDDEN,
+        "hors_portee",
+        "Cet article n'est pas dans vos emplacements",
+    )
+}
+
+/// Produit, à condition que l'utilisateur ait accès à son emplacement.
+async fn produit_autorise(etat: &Etat, u: &Utilisateur, id: i64) -> ApiResultat<Produit> {
+    let p = etat.base.produit(id).await?;
+    if u.peut_voir(p.emplacement_id) {
+        Ok(p)
+    } else {
+        Err(hors_portee())
+    }
+}
+
+/// Réserve une fonction (export, import) aux comptes qui voient tous les emplacements.
+fn exiger_acces_complet(u: &Utilisateur) -> ApiResultat<()> {
+    if u.portee().is_some() {
+        return Err(ApiErreur::new(
+            StatusCode::FORBIDDEN,
+            "acces_limite",
+            "Fonction réservée aux comptes ayant accès à tous les emplacements",
+        ));
+    }
+    Ok(())
+}
+
+/// Pour un compte limité : l'article doit être rangé dans un de ses emplacements.
+fn encadrer_emplacement(u: &Utilisateur, d: &mut DonneesProduit) -> ApiResultat<()> {
+    if let Some(portee) = u.portee() {
+        match d.emplacement_id {
+            Some(id) if portee.contains(&id) => {}
+            None if portee.len() == 1 => d.emplacement_id = Some(portee[0]),
+            _ => return Err(ApiErreur::invalide("Choisissez un de vos emplacements")),
+        }
+    }
+    Ok(())
+}
+
 /// Construit le routeur de l'API.
 pub fn routes() -> Router<Etat> {
     Router::new()
@@ -152,6 +195,12 @@ pub fn routes() -> Router<Etat> {
         // Réglages
         .route("/reglages", get(reglages).put(modifier_reglages))
         .route("/alertes/test", post(tester_alertes))
+        .route("/push/cle", get(cle_push))
+        .route(
+            "/push/abonnement",
+            post(abonner_push).delete(desabonner_push),
+        )
+        .route("/push/test", post(tester_push))
         .route(
             "/mise-a-jour",
             get(etat_mise_a_jour).post(demander_mise_a_jour),
@@ -219,6 +268,8 @@ async fn installation(
     let u = etat
         .base
         .creer_utilisateur(&DonneesUtilisateur {
+            restreint: None,
+            emplacements: None,
             nom: d.nom,
             pin: Some(d.pin),
             role: Role::Admin,
@@ -303,49 +354,52 @@ async fn connexion_info(State(etat): State<Etat>, _auth: Auth) -> Json<Value> {
     Json(json!(etat.connexion))
 }
 
-async fn tableau_de_bord(
-    State(etat): State<Etat>,
-    _auth: Auth,
-) -> ApiResultat<Json<TableauDeBord>> {
-    Ok(Json(etat.base.tableau_de_bord().await?))
+async fn tableau_de_bord(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<TableauDeBord>> {
+    Ok(Json(etat.base.tableau_de_bord_pour(auth.0.portee()).await?))
 }
 
 // ----------------------------------------------------------------- Produits
 
 async fn liste_produits(
     State(etat): State<Etat>,
-    _auth: Auth,
-    QueryFr(f): QueryFr<FiltreProduits>,
+    auth: Auth,
+    QueryFr(mut f): QueryFr<FiltreProduits>,
 ) -> ApiResultat<Json<Vec<Produit>>> {
+    f.portee = auth.0.portee();
     Ok(Json(etat.base.produits(&f).await?))
 }
 
 async fn produit(
     State(etat): State<Etat>,
-    _auth: Auth,
+    auth: Auth,
     PathFr(id): PathFr<i64>,
 ) -> ApiResultat<Json<Produit>> {
-    Ok(Json(etat.base.produit(id).await?))
+    Ok(Json(produit_autorise(&etat, &auth.0, id).await?))
 }
 
 async fn produit_par_code(
     State(etat): State<Etat>,
-    _auth: Auth,
+    auth: Auth,
     PathFr(code): PathFr<String>,
 ) -> ApiResultat<Json<Produit>> {
-    etat.base
+    let p = etat
+        .base
         .produit_par_code(&code)
         .await?
-        .map(Json)
-        .ok_or_else(|| ApiErreur::new(StatusCode::NOT_FOUND, "code_inconnu", "Code inconnu"))
+        .ok_or_else(|| ApiErreur::new(StatusCode::NOT_FOUND, "code_inconnu", "Code inconnu"))?;
+    if !auth.0.peut_voir(p.emplacement_id) {
+        return Err(hors_portee());
+    }
+    Ok(Json(p))
 }
 
 async fn creer_produit(
     State(etat): State<Etat>,
     auth: Auth,
-    JsonFr(d): JsonFr<DonneesProduit>,
+    JsonFr(mut d): JsonFr<DonneesProduit>,
 ) -> ApiResultat<(StatusCode, Json<Produit>)> {
     let u = auth.exiger(Role::Utilisateur)?;
+    encadrer_emplacement(u, &mut d)?;
     let p = etat.base.creer_produit(&d, Some(u)).await?;
     publier_creation(&etat, &p).await;
     Ok((StatusCode::CREATED, Json(p)))
@@ -377,9 +431,11 @@ async fn modifier_produit(
     State(etat): State<Etat>,
     auth: Auth,
     PathFr(id): PathFr<i64>,
-    JsonFr(d): JsonFr<DonneesProduit>,
+    JsonFr(mut d): JsonFr<DonneesProduit>,
 ) -> ApiResultat<Json<Produit>> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
+    encadrer_emplacement(u, &mut d)?;
     let p = etat.base.modifier_produit(id, &d).await?;
     etat.diffuser(Evenement::Produit(p.clone()));
     Ok(Json(p))
@@ -390,7 +446,8 @@ async fn supprimer_produit(
     auth: Auth,
     PathFr(id): PathFr<i64>,
 ) -> ApiResultat<StatusCode> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
     if let Some(photo) = etat.base.supprimer_produit(id).await? {
         let _ = tokio::fs::remove_file(etat.dossier_photos().join(photo)).await;
     }
@@ -405,6 +462,7 @@ async fn mouvement(
     JsonFr(d): JsonFr<DemandeMouvement>,
 ) -> ApiResultat<(StatusCode, Json<Value>)> {
     let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
     appliquer_mouvement(&etat, id, &d, u).await
 }
 
@@ -423,6 +481,8 @@ async fn appliquer_mouvement(
         crate::alertes::alerter_stock_bas(etat.base.clone(), p.clone());
     }
     if seuil_franchi || rupture {
+        // Notification sur les appareils abonnés (même application fermée).
+        crate::push::alerter(etat.base.clone(), p.clone());
         etat.diffuser(Evenement::AlerteStock {
             produit_id: p.id,
             nom: p.nom.clone(),
@@ -442,10 +502,11 @@ async fn appliquer_mouvement(
 
 async fn mouvements_produit(
     State(etat): State<Etat>,
-    _auth: Auth,
+    auth: Auth,
     PathFr(id): PathFr<i64>,
     QueryFr(mut f): QueryFr<FiltreMouvements>,
 ) -> ApiResultat<Json<scantock_core::mouvements::PageMouvements>> {
+    produit_autorise(&etat, &auth.0, id).await?;
     f.produit_id = Some(id);
     Ok(Json(etat.base.mouvements(&f).await?))
 }
@@ -476,7 +537,8 @@ async fn envoyer_photo(
     PathFr(id): PathFr<i64>,
     corps: Bytes,
 ) -> ApiResultat<Json<Produit>> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
     Ok(Json(enregistrer_photo(&etat, id, &corps).await?))
 }
 
@@ -507,7 +569,8 @@ async fn supprimer_photo(
     auth: Auth,
     PathFr(id): PathFr<i64>,
 ) -> ApiResultat<Json<Produit>> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
     if let Some(ancienne) = etat.base.definir_photo(id, None).await? {
         let _ = tokio::fs::remove_file(etat.dossier_photos().join(ancienne)).await;
     }
@@ -566,9 +629,10 @@ async fn servir_photo(etat: &Etat, fichier: &str) -> ApiResultat<Response> {
 
 async fn liste_mouvements(
     State(etat): State<Etat>,
-    _auth: Auth,
-    QueryFr(f): QueryFr<FiltreMouvements>,
+    auth: Auth,
+    QueryFr(mut f): QueryFr<FiltreMouvements>,
 ) -> ApiResultat<Json<scantock_core::mouvements::PageMouvements>> {
+    f.portee = auth.0.portee();
     Ok(Json(etat.base.mouvements(&f).await?))
 }
 
@@ -612,11 +676,13 @@ async fn supprimer_categorie(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn emplacements(
-    State(etat): State<Etat>,
-    _auth: Auth,
-) -> ApiResultat<Json<Vec<Emplacement>>> {
-    Ok(Json(etat.base.emplacements().await?))
+async fn emplacements(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Vec<Emplacement>>> {
+    let mut liste = etat.base.emplacements().await?;
+    // Un compte limité ne voit que ses emplacements.
+    if let Some(portee) = auth.0.portee() {
+        liste.retain(|e| portee.contains(&e.id));
+    }
+    Ok(Json(liste))
 }
 
 async fn creer_emplacement(
@@ -624,7 +690,8 @@ async fn creer_emplacement(
     auth: Auth,
     JsonFr(d): JsonFr<NouvelEmplacement>,
 ) -> ApiResultat<(StatusCode, Json<Emplacement>)> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    exiger_acces_complet(u)?;
     let e = etat.base.creer_emplacement(&d).await?;
     etat.diffuser(Evenement::Referentiels);
     Ok((StatusCode::CREATED, Json(e)))
@@ -636,7 +703,8 @@ async fn modifier_emplacement(
     PathFr(id): PathFr<i64>,
     JsonFr(d): JsonFr<NouvelEmplacement>,
 ) -> ApiResultat<Json<Emplacement>> {
-    auth.exiger(Role::Utilisateur)?;
+    let u = auth.exiger(Role::Utilisateur)?;
+    exiger_acces_complet(u)?;
     let e = etat.base.modifier_emplacement(id, &d).await?;
     etat.diffuser(Evenement::Referentiels);
     Ok(Json(e))
@@ -709,6 +777,8 @@ const CLES_SECRETES: &[&str] = &["smtp_mot_de_passe", "alerte_ntfy_jeton"];
 /// Réglages visibles par un utilisateur : la configuration des alertes est réservée
 /// aux administrateurs, et les secrets sont masqués.
 fn reglages_visibles(mut r: BTreeMap<String, String>, admin: bool) -> BTreeMap<String, String> {
+    // La clé privée des notifications push ne sort jamais du serveur.
+    r.retain(|k, _| !k.starts_with("push_vapid"));
     if !admin {
         r.retain(|k, _| !k.starts_with("smtp_") && !k.starts_with("alerte_"));
     }
@@ -737,10 +807,85 @@ async fn modifier_reglages(
 ) -> ApiResultat<Json<BTreeMap<String, String>>> {
     auth.exiger(Role::Admin)?;
     // Secret renvoyé masqué tel quel : on garde la valeur actuelle.
-    r.retain(|k, v| !(CLES_SECRETES.contains(&k.as_str()) && v == crate::alertes::MASQUE));
+    r.retain(|k, v| {
+        !(CLES_SECRETES.contains(&k.as_str()) && v == crate::alertes::MASQUE)
+            && !k.starts_with("push_vapid")
+    });
     etat.base.modifier_reglages(&r).await?;
     etat.diffuser(Evenement::Reglages);
     Ok(Json(reglages_visibles(etat.base.reglages().await?, true)))
+}
+
+// ------------------------------------------------------ Notifications push
+
+/// Clé publique VAPID : nécessaire au navigateur pour s'abonner.
+async fn cle_push(State(etat): State<Etat>, _auth: Auth) -> ApiResultat<Json<Value>> {
+    let cle = crate::push::cle_publique(&etat.base)
+        .await
+        .map_err(|e| ApiErreur::new(StatusCode::INTERNAL_SERVER_ERROR, "push", &e))?;
+    Ok(Json(json!({ "cle": cle })))
+}
+
+#[derive(serde::Deserialize)]
+struct ClesAbonnement {
+    p256dh: String,
+    auth: String,
+}
+
+/// Abonnement tel que renvoyé par `PushSubscription.toJSON()`.
+#[derive(serde::Deserialize)]
+struct DemandeAbonnement {
+    endpoint: String,
+    keys: Option<ClesAbonnement>,
+}
+
+async fn abonner_push(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<DemandeAbonnement>,
+) -> ApiResultat<StatusCode> {
+    let k = d
+        .keys
+        .ok_or_else(|| ApiErreur::invalide("Clés d'abonnement manquantes"))?;
+    etat.base
+        .ajouter_abonnement_push(auth.0.id, &d.endpoint, &k.p256dh, &k.auth)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn desabonner_push(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<DemandeAbonnement>,
+) -> ApiResultat<StatusCode> {
+    // Seul le propriétaire de l'abonnement peut le retirer.
+    let siens = etat.base.abonnements_push_de(auth.0.id).await?;
+    if siens.iter().any(|a| a.endpoint == d.endpoint) {
+        etat.base.supprimer_abonnement_push(&d.endpoint).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Envoie une notification de test aux appareils de l'utilisateur.
+async fn tester_push(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    let siens = etat.base.abonnements_push_de(auth.0.id).await?;
+    if siens.is_empty() {
+        return Err(ApiErreur::invalide(
+            "Aucun appareil abonné : activez d'abord les notifications sur cet appareil",
+        ));
+    }
+    let envoyes = crate::push::envoyer_a(
+        &etat.base,
+        &siens,
+        json!({
+            "titre": "Scantock : test",
+            "corps": "Les alertes de stock arriveront ici, même application fermée. 📦",
+            "url": "#/manque",
+            "tag": "test",
+        }),
+    )
+    .await;
+    Ok(Json(json!({ "envoyes": envoyes })))
 }
 
 /// Envoie une alerte de test sur les canaux configurés.
@@ -849,7 +994,8 @@ fn horodatage() -> String {
     chrono::Local::now().format("%Y%m%d-%H%M").to_string()
 }
 
-async fn export_csv(State(etat): State<Etat>, _auth: Auth) -> ApiResultat<Response> {
+async fn export_csv(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Response> {
+    exiger_acces_complet(&auth.0)?;
     let csv = etat.base.exporter_produits_csv().await?;
     Ok(telechargement(
         csv,
@@ -860,9 +1006,10 @@ async fn export_csv(State(etat): State<Etat>, _auth: Auth) -> ApiResultat<Respon
 
 async fn export_mouvements_csv(
     State(etat): State<Etat>,
-    _auth: Auth,
+    auth: Auth,
     QueryFr(f): QueryFr<FiltreMouvements>,
 ) -> ApiResultat<Response> {
+    exiger_acces_complet(&auth.0)?;
     let csv = etat.base.exporter_mouvements_csv(&f).await?;
     Ok(telechargement(
         csv,
@@ -897,6 +1044,7 @@ async fn import_csv(
     corps: Bytes,
 ) -> ApiResultat<Json<scantock_core::echanges::RapportImport>> {
     let u = auth.exiger(Role::Utilisateur)?;
+    exiger_acces_complet(u)?;
     if corps.is_empty() {
         return Err(ApiErreur::invalide("Fichier CSV vide"));
     }
@@ -1040,8 +1188,13 @@ async fn produit_distant(
     PathFr(jeton): PathFr<String>,
     QueryFr(q): QueryFr<ParamCode>,
 ) -> ApiResultat<Json<Value>> {
-    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
-    let produit = etat.base.produit_par_code(&q.code).await?;
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let proprietaire = etat.base.utilisateur(a.utilisateur_id).await?;
+    let produit = etat
+        .base
+        .produit_par_code(&q.code)
+        .await?
+        .filter(|p| proprietaire.peut_voir(p.emplacement_id));
     let creation = etat.creation_en_cours(&jeton, &q.code);
     Ok(Json(
         json!({ "code": q.code, "produit": produit, "creation": creation }),
@@ -1062,7 +1215,8 @@ async fn produits_categorie_distante(
     State(etat): State<Etat>,
     PathFr((jeton, id)): PathFr<(String, i64)>,
 ) -> ApiResultat<Json<Value>> {
-    etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    let proprietaire = etat.base.utilisateur(a.utilisateur_id).await?;
     let categorie = etat
         .base
         .categories()
@@ -1075,6 +1229,7 @@ async fn produits_categorie_distante(
         .produits(&scantock_core::modeles::FiltreProduits {
             categorie_id: Some(id),
             tri: Some("nom".into()),
+            portee: proprietaire.portee(),
             ..Default::default()
         })
         .await?;
@@ -1153,7 +1308,7 @@ async fn liberer_creation_distante(
 async fn creer_produit_distant(
     State(etat): State<Etat>,
     PathFr(jeton): PathFr<String>,
-    JsonFr(d): JsonFr<DonneesProduit>,
+    JsonFr(mut d): JsonFr<DonneesProduit>,
 ) -> ApiResultat<(StatusCode, Json<Produit>)> {
     let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
     if !a.peut_creer {
@@ -1169,6 +1324,7 @@ async fn creer_produit_distant(
         }
     }
     let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    encadrer_emplacement(&auteur, &mut d)?;
     let p = etat.base.creer_produit(&d, Some(&auteur)).await?;
     publier_creation(&etat, &p).await;
     Ok((StatusCode::CREATED, Json(p)))
@@ -1184,6 +1340,8 @@ async fn photo_distante(
     if !a.peut_creer {
         return Err(Erreur::Interdit.into());
     }
+    let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    produit_autorise(&etat, &auteur, id).await?;
     Ok(Json(enregistrer_photo(&etat, id, &corps).await?))
 }
 
@@ -1211,6 +1369,7 @@ async fn mouvement_distant(
     if auteur.role < Role::Utilisateur {
         return Err(Erreur::Interdit.into());
     }
+    produit_autorise(&etat, &auteur, id).await?;
     appliquer_mouvement(&etat, id, &d, &auteur).await
 }
 

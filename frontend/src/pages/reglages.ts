@@ -10,6 +10,7 @@ import { allerA } from "../navigation";
 import { sectionSuggestions } from "../suggestions";
 import { lancerTutoriel, ouvrirGuidePdf } from "../tutoriel";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
+import { activerPush, desactiverPush, etatPush, pushPossible, testerPush } from "../notifications-push";
 import { definirNotifsRupture, notifsRuptureActives } from "../notifications-app";
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
 import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut, Utilisateur } from "../types";
@@ -225,6 +226,32 @@ function sectionApparence(): HTMLElement {
   );
   choix.addEventListener("change", () => appliquerTheme(choix.value as Theme));
   return section(t("reglages.apparence"), "reglages", champ(t("reglages.theme"), choix, t("reglages.theme_aide")));
+}
+
+// ------------------------------------------------- Notifications push
+
+function sectionPush(): HTMLElement {
+  const statut = h("p", { class: "discret" });
+  const actions = h("div", { class: "actions" });
+  const rafraichir = async () => {
+    const e = await etatPush();
+    remplacer(statut, t(`push.etat_${e}`));
+    const bouton = (libelle: string, action: () => Promise<void>, primaire = false) => {
+      const b = h("button", { class: primaire ? "btn btn-primaire" : "btn", type: "button" }, libelle);
+      b.addEventListener("click", () => void occupe(b, async () => { await action(); await rafraichir(); }));
+      return b;
+    };
+    if (e === "inactif") remplacer(actions, bouton(t("push.activer"), activerPush, true));
+    else if (e === "actif")
+      remplacer(
+        actions,
+        bouton(t("push.tester"), async () => { await testerPush(); toast(t("push.test_envoye"), "succes"); }),
+        bouton(t("push.desactiver"), desactiverPush),
+      );
+    else remplacer(actions, h("p", { class: "discret petit" }, e === "refuse" ? t("push.refuse") : t("push.indisponible")));
+  };
+  void rafraichir();
+  return section(t("push.section"), "alerte", h("p", { class: "discret petit" }, t("push.aide")), statut, actions);
 }
 
 // ----------------------------------------------------------------- Unités
@@ -827,6 +854,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         sectionEntreprise(),
         peut("admin") ? sectionAlertes() : null,
         sectionApparence(),
+        !estTauri && pushPossible() ? sectionPush() : null,
         sectionConnexion(),
         peut("admin") ? sectionPostesScan() : null,
         sectionReferentiel<Categorie>("categories"),

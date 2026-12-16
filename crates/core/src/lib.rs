@@ -3,6 +3,7 @@
 //! Cœur métier de Scantock, partagé entre le serveur autonome et l'application
 //! Tauri : modèles, base SQLite (migrations intégrées) et logique de stock.
 
+pub mod abonnements;
 pub mod base;
 pub mod echanges;
 pub mod erreur;

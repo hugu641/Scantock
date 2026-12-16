@@ -292,6 +292,8 @@ async fn utilisateurs_pin_et_sessions() {
     assert_eq!(b.nombre_utilisateurs().await.unwrap(), 0);
     let admin = b
         .creer_utilisateur(&DonneesUtilisateur {
+            restreint: None,
+            emplacements: None,
             nom: "Alice".into(),
             pin: Some("1234".into()),
             role: Role::Admin,
@@ -310,6 +312,8 @@ async fn utilisateurs_pin_et_sessions() {
     // PIN invalide.
     assert!(b
         .creer_utilisateur(&DonneesUtilisateur {
+            restreint: None,
+            emplacements: None,
             nom: "Bob".into(),
             pin: Some("12a4".into()),
             role: Role::Utilisateur,
@@ -322,6 +326,8 @@ async fn utilisateurs_pin_et_sessions() {
         .modifier_utilisateur(
             admin.id,
             &DonneesUtilisateur {
+                restreint: None,
+                emplacements: None,
                 nom: "Alice".into(),
                 pin: None,
                 role: Role::Lecture
@@ -387,6 +393,8 @@ async fn sauvegarde_et_restauration() {
     std::fs::create_dir_all(&dir).unwrap();
     let b = Base::ouvrir(&dir.join("a.db")).await.unwrap();
     b.creer_utilisateur(&DonneesUtilisateur {
+        restreint: None,
+        emplacements: None,
         nom: "Admin".into(),
         pin: Some("1234".into()),
         role: Role::Admin,
@@ -422,4 +430,94 @@ fn nombres_francais() {
     assert_eq!(lire_nombre("1.234,5"), Some(1234.5));
     assert_eq!(lire_nombre("0.25"), Some(0.25));
     assert_eq!(lire_nombre("abc"), None);
+}
+
+#[tokio::test]
+async fn acces_limite_par_emplacement() {
+    let b = base().await;
+    let mut ids = Vec::new();
+    for nom in ["A", "B", "C"] {
+        let e = b
+            .creer_emplacement(&NouvelEmplacement {
+                nom: nom.into(),
+                description: None,
+            })
+            .await
+            .unwrap();
+        ids.push(e.id);
+        b.creer_produit(
+            &DonneesProduit {
+                code: Some(format!("P-{nom}")),
+                nom: format!("Produit {nom}"),
+                quantite: Some(1.0),
+                seuil_min: Some(2.0),
+                emplacement_id: Some(e.id),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let u = b
+        .creer_utilisateur(&DonneesUtilisateur {
+            nom: "Camille".into(),
+            pin: Some("1234".into()),
+            role: Role::Utilisateur,
+            restreint: Some(true),
+            emplacements: Some(vec![ids[0], ids[1]]),
+        })
+        .await
+        .unwrap();
+    assert!(u.restreint);
+    assert_eq!(u.emplacements, vec![ids[0], ids[1]]);
+    let portee = u.portee().expect("accès limité");
+
+    let visibles = b
+        .produits(&FiltreProduits {
+            portee: Some(portee.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(visibles.len(), 2);
+    assert!(u.peut_voir(Some(ids[0])));
+    assert!(!u.peut_voir(Some(ids[2])));
+    assert!(!u.peut_voir(None));
+
+    // Tableau de bord limité aux emplacements autorisés.
+    let t = b.tableau_de_bord_pour(Some(portee)).await.unwrap();
+    assert_eq!(t.nb_produits, 2);
+    assert_eq!(t.nb_stock_bas, 2);
+    assert_eq!(b.tableau_de_bord().await.unwrap().nb_produits, 3);
+
+    // Accès limité sans aucun emplacement : on ne voit rien (et non « tout »).
+    let vide = b
+        .produits(&FiltreProduits {
+            portee: Some(vec![]),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(vide.is_empty());
+
+    // L'administrateur n'est jamais limité, même si le drapeau est posé.
+    let admin = b
+        .creer_utilisateur(&DonneesUtilisateur {
+            nom: "Admin".into(),
+            pin: Some("1234".into()),
+            role: Role::Admin,
+            restreint: Some(true),
+            emplacements: Some(vec![]),
+        })
+        .await
+        .unwrap();
+    assert!(admin.portee().is_none());
+
+    // Supprimer un emplacement autorisé ne donne pas un accès complet.
+    b.supprimer_emplacement(ids[0]).await.unwrap();
+    b.supprimer_emplacement(ids[1]).await.unwrap();
+    let u = b.utilisateur(u.id).await.unwrap();
+    assert!(u.restreint);
+    assert_eq!(u.portee(), Some(vec![]));
 }

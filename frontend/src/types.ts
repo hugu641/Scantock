@@ -8,6 +8,9 @@ export interface Utilisateur {
   nom: string;
   role: Role;
   cree_le: string;
+  /** Accès limité à certains emplacements (jamais pour un admin). */
+  restreint?: boolean;
+  emplacements?: number[];
 }
 
 export interface Categorie {

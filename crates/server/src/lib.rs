@@ -14,6 +14,7 @@ pub mod erreur;
 pub mod etat;
 pub mod import_assistant;
 pub mod maj;
+pub mod push;
 pub mod reseau;
 pub mod statique;
 pub mod tls;
