@@ -2,10 +2,10 @@
 // Sans effet dans le navigateur : tout est conditionné à l'application Tauri.
 
 import { api } from "./api";
-import { fenetre, h } from "./dom";
+import { fenetre, h, toast } from "./dom";
 import { bus, ecrireLocal, lireLocal } from "./etat";
 import { nombre, t } from "./i18n";
-import { estTauri, notifier, ouvrirExterne, versionApp } from "./plateforme";
+import { estTauri, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
 
 /** Les notifications de rupture sont actives par défaut (désactivables dans les réglages). */
 export function notifsRuptureActives(): boolean {
@@ -31,6 +31,10 @@ export function demarrerNotificationsApp(): void {
   if (!estTauri || demarre) return;
   demarre = true;
 
+  // On demande la permission dès le démarrage : sur Android 13+ elle doit être
+  // accordée avant la première notification.
+  void preparerNotifications();
+
   bus.on("ws:alerte_stock", (d) => {
     if (!notifsRuptureActives()) return;
     const a = d as AlerteStock;
@@ -38,6 +42,8 @@ export function demarrerNotificationsApp(): void {
     const corps = a.rupture
       ? t("notif.rupture_corps", { nom: a.nom })
       : t("notif.stock_bas_corps", { nom: a.nom, stock: `${nombre(a.quantite)} ${a.unite}`.trim() });
+    // Toujours visible dans l'application, même si l'OS masque la notification système.
+    toast(`${titre} — ${corps}`, a.rupture ? "erreur" : "info", 6000);
     void notifier(titre, corps);
   });
 

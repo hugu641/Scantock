@@ -4,6 +4,7 @@
 import { api, ErreurApi } from "../api";
 import { ficheProduit, formulaireProduit, panneauMouvement, quantite } from "../composants";
 import { fenetre, h, icone, occupe, remplacer, toast, toastErreur } from "../dom";
+import { estMobileTauri } from "../plateforme";
 import { bus, ecrireLocal, lireLocal, peut } from "../etat";
 import { nombre, t } from "../i18n";
 import type { Parametres } from "../main";
@@ -69,6 +70,10 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
 
   /** Garde le champ focalisé (scanner USB) sauf si l'utilisateur travaille ailleurs. */
   const refocaliser = () => {
+    // Sur l'application mobile il n'y a pas de douchette USB : forcer le focus ferait
+    // remonter le clavier en permanence (et par-dessus la caméra native, ce qui plante
+    // le scan sur certains téléphones). On laisse donc le clavier tranquille.
+    if (estMobileTauri) return;
     const actif = document.activeElement as HTMLElement | null;
     const ailleurs = actif && actif !== saisie && ["INPUT", "TEXTAREA", "SELECT"].includes(actif.tagName);
     if (!ailleurs && !document.querySelector(".modale-fond, .scan-plein-ecran")) saisie.focus({ preventScroll: true });
@@ -339,6 +344,9 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
   };
 
   const lancerCamera = () => {
+    // Ferme le clavier éventuel avant d'ouvrir la caméra native (évite un conflit
+    // d'affichage qui plante le scan sur certains téléphones).
+    (document.activeElement as HTMLElement | null)?.blur?.();
     void scannerCamera({
       rafale,
       surCode: async (code) => {
@@ -451,9 +459,13 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
     );
   };
   majBandeau();
+  // Sur l'application mobile, « scanner avec mon téléphone » (appairage) n'a aucun
+  // sens : le téléphone EST le scanner. On ne montre que la caméra.
   const boutons = surPC
     ? [boutonTelephone, h("div", { class: "ligne wrap boutons-secondaires" }, boutonCamera)]
-    : [boutonCamera, h("div", { class: "ligne wrap boutons-secondaires" }, boutonTelephone)];
+    : estMobileTauri
+      ? [boutonCamera]
+      : [boutonCamera, h("div", { class: "ligne wrap boutons-secondaires" }, boutonTelephone)];
 
   conteneur.appendChild(
     h(
@@ -470,7 +482,7 @@ export function pageScanner(conteneur: HTMLElement, params: Parametres): () => v
         saisie,
         h("button", { class: "btn", on: { click: () => void traiter(saisie.value).catch(toastErreur) } }, icone("recherche"), h("span", { class: "masque-mobile" }, t("scan.chercher"))),
       ),
-      h("p", { class: "discret petit" }, t("scan.aide_usb")),
+      estMobileTauri ? null : h("p", { class: "discret petit" }, t("scan.aide_usb")),
       zoneRafale,
       resultat,
     ),

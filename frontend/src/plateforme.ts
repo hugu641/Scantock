@@ -73,18 +73,39 @@ export async function ecouterNatif<T>(evenement: string, fn: (charge: T) => void
 }
 
 /**
- * Envoie une notification native du système (rupture de stock…). Demande la
- * permission au besoin. Sans effet hors de l'application Tauri ou si refusée.
+ * Demande (une fois) la permission d'envoyer des notifications. À appeler au
+ * démarrage : sur Android 13+ la permission doit être accordée AVANT la première
+ * notification, sinon elle est silencieusement ignorée. Renvoie `true` si accordée.
  */
-export async function notifier(titre: string, corps: string): Promise<void> {
-  if (!estTauri) return;
+export async function preparerNotifications(): Promise<boolean> {
+  if (!estTauri) return false;
   try {
     const n = await import("@tauri-apps/plugin-notification");
     let accordee = await n.isPermissionGranted();
     if (!accordee) accordee = (await n.requestPermission()) === "granted";
-    if (accordee) n.sendNotification({ title: titre, body: corps });
+    return accordee;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Envoie une notification native du système (rupture de stock…). Demande la
+ * permission au besoin. Sans effet hors de l'application Tauri ou si refusée.
+ * Renvoie `true` si la notification a pu être envoyée.
+ */
+export async function notifier(titre: string, corps: string): Promise<boolean> {
+  if (!estTauri) return false;
+  try {
+    const n = await import("@tauri-apps/plugin-notification");
+    let accordee = await n.isPermissionGranted();
+    if (!accordee) accordee = (await n.requestPermission()) === "granted";
+    if (!accordee) return false;
+    n.sendNotification({ title: titre, body: corps });
+    return true;
   } catch {
     /* notifications indisponibles sur cette plateforme */
+    return false;
   }
 }
 
