@@ -27,6 +27,23 @@ if [ ! -f "$fichier" ]; then
     exit 1
 fi
 
+# --- Règles R8 (minification de la version « release ») -------------------------
+# ML Kit charge ses composants (CommonComponentRegistrar, BarcodeRegistrar,
+# VisionCommonRegistrar…) par réflexion, d'après les noms listés dans le
+# manifeste. R8 ne voyant aucun appel direct, il SUPPRIMAIT ces classes : au
+# premier scan, SharedPrefManager valait null et l'application plantait
+# (NullPointerException dans zzmj.<init>). On les conserve explicitement.
+# Le build.gradle.kts du projet inclut automatiquement tous les fichiers *.pro.
+cat > "$(dirname "$fichier")/proguard-mlkit.pro" <<'PRO'
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.odml.** { *; }
+-keepnames class * implements com.google.firebase.components.ComponentRegistrar
+PRO
+echo "Règles R8 ML Kit écrites (proguard-mlkit.pro)."
+
 if grep -q "com.google.mlkit:barcode-scanning" "$fichier"; then
     echo "Correctif scanner déjà appliqué."
     exit 0
