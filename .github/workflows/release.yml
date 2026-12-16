@@ -165,6 +165,8 @@ jobs:
         run: npx tauri android init --ci
       - name: Scanner ML Kit embarqué (évite le crash caméra sans Play Services)
         run: bash scripts/corriger-scanner-android.sh
+      - name: Rapport de plantage intégré (erreur exacte copiable dans l'app)
+        run: bash scripts/rapport-plantage-android.sh
       - name: Compilation de l'APK
         working-directory: app
         run: npx tauri android build --apk --ci
