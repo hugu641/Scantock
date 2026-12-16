@@ -163,6 +163,8 @@ jobs:
       - name: Projet Android
         working-directory: app
         run: npx tauri android init --ci
+      - name: Scanner ML Kit embarqué (évite le crash caméra sans Play Services)
+        run: bash scripts/corriger-scanner-android.sh
       - name: Compilation de l'APK
         working-directory: app
         run: npx tauri android build --apk --ci

@@ -52,6 +52,7 @@ pub fn routes() -> Router<Etat> {
     Router::new()
         // Accès public
         .route("/statut", get(statut))
+        .route("/derniere-release", get(derniere_release))
         .route("/installation", post(installation))
         .route("/connexion", post(connexion))
         .route("/qr/{fichier}", get(qr))
@@ -1340,6 +1341,16 @@ async fn creer_suggestion(
 #[derive(Deserialize)]
 struct StatutSuggestion {
     statut: String,
+}
+
+/// Dernière release publiée (pour le popup de mise à jour de l'application). Public
+/// et mis en cache : l'application interroge GitHub via le serveur (sa CSP ne lui
+/// permet pas d'appeler GitHub directement).
+async fn derniere_release() -> Json<Value> {
+    match crate::maj::derniere_release().await {
+        Ok(r) => Json(json!({ "release": r })),
+        Err(e) => Json(json!({ "release": null, "erreur": e })),
+    }
 }
 
 async fn statut_suggestion(

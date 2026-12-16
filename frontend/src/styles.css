@@ -2593,3 +2593,69 @@ pre.exemple {
 .badge-statut.envoyee { background: var(--alerte-clair); color: var(--alerte); }
 .badge-statut.faite { background: var(--entree-clair); color: var(--entree); }
 .badge-statut.refusee { background: var(--danger-clair); color: var(--danger); }
+
+/* ------------------------------------------------ Popup de mise à jour */
+.maj-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.maj-entete {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.maj-emoji {
+  font-size: 2rem;
+  line-height: 1;
+}
+.maj-version {
+  font-size: 1.15rem;
+}
+.maj-notes {
+  background: var(--surface-2);
+  border: 1px solid var(--bordure);
+  border-radius: var(--rayon-petit);
+  padding: 0.75rem 0.9rem;
+  max-height: 40dvh;
+  overflow: auto;
+}
+.maj-notes-titre {
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--texte-2);
+  margin-bottom: 0.45rem;
+}
+.maj-notes ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.maj-notes li {
+  line-height: 1.35;
+}
+.maj-actions {
+  margin-top: 0.2rem;
+}
+.maj-ignorer {
+  align-self: center;
+}
+
+/* Bouton d'apparence « lien » */
+.lien-bouton {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: var(--primaire);
+  font: inherit;
+  text-decoration: underline;
+  align-self: flex-start;
+}
+.lien-bouton:hover {
+  color: var(--primaire-fonce);
+}

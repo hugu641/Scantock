@@ -2,10 +2,22 @@
 // Sans effet dans le navigateur : tout est conditionné à l'application Tauri.
 
 import { api } from "./api";
-import { fenetre, h, toast } from "./dom";
+import { fenetre, h, icone, toast } from "./dom";
 import { bus, ecrireLocal, lireLocal } from "./etat";
 import { nombre, t } from "./i18n";
-import { estTauri, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
+import { estAndroid, estTauri, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
+
+/** Dernière release publiée (renvoyée par le serveur depuis GitHub). */
+interface DerniereRelease {
+  version: string;
+  tag: string;
+  nom: string;
+  notes: string;
+  url: string;
+  date: string;
+  apk: string | null;
+  installeur_windows: string | null;
+}
 
 /** Les notifications de rupture sont actives par défaut (désactivables dans les réglages). */
 export function notifsRuptureActives(): boolean {
@@ -64,48 +76,100 @@ function plusRecente(locale: string, distante: string): boolean {
 }
 
 /**
- * Compare la version de l'application à celle du serveur (qui se met à jour tout
- * seul). Si le serveur est plus récent, propose de télécharger la nouvelle app.
+ * Transforme les notes d'une release (markdown GitHub) en une liste de puces
+ * lisibles : on retire les titres, les liens « by @x in … » et le « Full Changelog ».
+ */
+function formaterNotes(notes: string): string[] {
+  return notes
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !/^#{1,6}\s/.test(l) && !/^\*\*/.test(l) && !/^full changelog/i.test(l))
+    .map((l) =>
+      l
+        .replace(/^[-*]\s+/, "")
+        .replace(/\s+by @\S+(\s+in\s+\S+)?$/i, "")
+        .replace(/\s+in\s+https?:\/\/\S+$/i, "")
+        .replace(/`/g, "")
+        .trim(),
+    )
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+/**
+ * Compare la version de l'application à la dernière release publiée sur GitHub
+ * (récupérée via le serveur). Si une version plus récente existe, affiche un
+ * popup avec les nouveautés et un bouton de téléchargement.
+ *
+ * « Plus tard » referme sans rien enregistrer : le popup réapparaît au prochain
+ * lancement. « Ignorer cette version » n'affiche plus cette version précise.
  */
 async function verifierMajApp(): Promise<void> {
   const vApp = await versionApp();
   if (!vApp) return;
-  let statut: { version?: string; depot?: string };
+  let rep: { release: DerniereRelease | null };
   try {
-    statut = await api<{ version?: string; depot?: string }>("GET", "/statut");
+    rep = await api<{ release: DerniereRelease | null }>("GET", "/derniere-release");
   } catch {
     return;
   }
-  const vServeur = statut.version;
-  if (!vServeur || !plusRecente(vApp, vServeur)) return;
-  // Ne pas reproposer une version que l'utilisateur a choisi d'ignorer.
-  if (lireLocal("maj-app:ignoree") === vServeur) return;
+  const r = rep.release;
+  if (!r || !r.version || !plusRecente(vApp, r.version)) return;
+  if (lireLocal("maj-app:ignoree") === r.version) return;
 
-  const depot = (statut.depot ?? "https://github.com/hugu641/Scantock").replace(/\/+$/, "");
-  const url = `${depot}/releases/latest`;
+  const nouveautes = formaterNotes(r.notes);
+  // Téléchargement : APK direct sur Android, sinon la page de la release.
+  const lienTelecharger = (estAndroid && r.apk) || r.url || `https://github.com/hugu641/Scantock/releases/latest`;
 
-  const f = fenetre(
-    t("maj_app.titre"),
+  let f: { fermer: () => void; corps: HTMLElement };
+  const contenu = h(
+    "div",
+    { class: "maj-popup" },
     h(
       "div",
-      null,
-      h("p", null, t("maj_app.dispo", { version: vServeur, actuelle: vApp })),
-      h("p", { class: "discret petit" }, t("maj_app.aide")),
+      { class: "maj-entete" },
+      h("span", { class: "maj-emoji" }, "🎉"),
       h(
         "div",
-        { class: "actions" },
-        h(
-          "button",
-          { class: "btn", on: { click: () => { ecrireLocal("maj-app:ignoree", vServeur); f.fermer(); } } },
-          t("maj_app.ignorer"),
-        ),
-        h("button", { class: "btn", on: { click: () => f.fermer() } }, t("maj_app.plus_tard")),
-        h(
-          "button",
-          { class: "btn btn-primaire", on: { click: () => { void ouvrirExterne(url); f.fermer(); } } },
-          t("maj_app.telecharger"),
-        ),
+        null,
+        h("strong", { class: "maj-version" }, r.nom || `Scantock ${r.version}`),
+        h("div", { class: "discret petit" }, t("maj_app.version_actuelle", { actuelle: vApp })),
       ),
     ),
+    nouveautes.length
+      ? h(
+          "div",
+          { class: "maj-notes" },
+          h("div", { class: "maj-notes-titre" }, t("maj_app.changements")),
+          h("ul", null, nouveautes.map((l) => h("li", null, l))),
+        )
+      : h("p", { class: "discret petit maj-pas-de-notes" }, t("maj_app.pas_de_notes")),
+    r.url
+      ? h(
+          "button",
+          { class: "lien-bouton maj-details", on: { click: () => void ouvrirExterne(r.url) } },
+          t("maj_app.voir_details"),
+        )
+      : null,
+    h(
+      "div",
+      { class: "actions maj-actions" },
+      h("button", { class: "btn", on: { click: () => f.fermer() } }, t("maj_app.plus_tard")),
+      h(
+        "button",
+        { class: "btn btn-primaire", on: { click: () => { void ouvrirExterne(lienTelecharger); f.fermer(); } } },
+        icone("telecharger"),
+        t("maj_app.telecharger"),
+      ),
+    ),
+    h(
+      "button",
+      {
+        class: "lien-bouton discret petit maj-ignorer",
+        on: { click: () => { ecrireLocal("maj-app:ignoree", r.version); f.fermer(); } },
+      },
+      t("maj_app.ignorer"),
+    ),
   );
+  f = fenetre(t("maj_app.titre"), contenu);
 }
