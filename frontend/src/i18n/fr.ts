@@ -742,6 +742,7 @@ export const fr: Record<string, string> = {
   "maj_app.installer": "Mettre à jour",
   "maj_app.telechargement": "Téléchargement… {pct} %",
   "maj_app.installation": "Ouverture de l'installation : confirmez pour terminer.",
+  "maj_app.installation_pc": "Installation en cours : Scantock va se fermer puis se relancer tout seul.",
   "maj_app.permission": "Autorisez Scantock à installer des applications dans les réglages qui viennent de s'ouvrir, puis revenez et appuyez de nouveau sur « Mettre à jour ».",
   "maj_app.echec": "Échec de la mise à jour automatique ({detail}). Le téléchargement s'ouvre dans le navigateur.",
   "maj_app.plus_tard": "Plus tard",

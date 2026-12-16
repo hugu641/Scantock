@@ -203,6 +203,93 @@ struct ReponseNative {
     corps: String,
 }
 
+/// Progression du téléchargement d'une mise à jour (événement `scantock-maj`).
+#[derive(Clone, Serialize)]
+struct ProgresMiseAJour {
+    /// `telechargement`, `installation` ou `erreur`.
+    etat: &'static str,
+    pourcentage: u32,
+    message: String,
+}
+
+/// Seules les pièces jointes des releases publiées du dépôt Scantock sont acceptées.
+const PREFIXE_RELEASES: &str = "https://github.com/hugu641/Scantock/releases/download/";
+
+/// Télécharge l'installateur de la dernière version puis le lance (Windows) :
+/// la mise à jour se fait sans passer par le navigateur ni par une page GitHub.
+#[tauri::command]
+async fn installer_mise_a_jour(app: AppHandle, url: String) -> Resultat<()> {
+    if !url.starts_with(PREFIXE_RELEASES) || !url.ends_with("-setup.exe") || url.contains("..") {
+        return Err("Adresse de mise à jour non autorisée".into());
+    }
+    if !cfg!(windows) {
+        return Err("Installation automatique disponible seulement sous Windows".into());
+    }
+    let emettre = |etat: &'static str, pourcentage: u32, message: String| {
+        let _ = app.emit(
+            "scantock-maj",
+            ProgresMiseAJour {
+                etat,
+                pourcentage,
+                message,
+            },
+        );
+    };
+    let resultat: anyhow::Result<PathBuf> = async {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(1800))
+            .build()?;
+        let mut reponse = client.get(&url).send().await?;
+        if !reponse.status().is_success() {
+            anyhow::bail!("téléchargement impossible (HTTP {})", reponse.status());
+        }
+        let total = reponse.content_length().unwrap_or(0);
+        let dossier = std::env::temp_dir().join("scantock-mise-a-jour");
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier)?;
+        let chemin = dossier.join("scantock-setup.exe");
+        let mut fichier = std::fs::File::create(&chemin)?;
+        let (mut recu, mut dernier) = (0u64, 101u32);
+        while let Some(morceau) = reponse.chunk().await? {
+            std::io::Write::write_all(&mut fichier, &morceau)?;
+            recu += morceau.len() as u64;
+            if let Some(pct) = (recu * 100).checked_div(total).map(|p| p as u32) {
+                if pct != dernier {
+                    dernier = pct;
+                    emettre("telechargement", pct, String::new());
+                }
+            }
+        }
+        drop(fichier);
+        if recu < 1_000_000 {
+            anyhow::bail!("fichier téléchargé incomplet");
+        }
+        Ok(chemin)
+    }
+    .await;
+    match resultat {
+        Ok(chemin) => {
+            emettre("installation", 100, String::new());
+            // /P : installation avec simple barre de progression ; /R : relance Scantock ensuite.
+            std::process::Command::new(&chemin)
+                .args(["/P", "/R"])
+                .spawn()
+                .map_err(texte_erreur)?;
+            // L'installateur ne peut pas remplacer l'application tant qu'elle tourne.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            app.exit(0);
+            Ok(())
+        }
+        Err(e) => {
+            let message = e.to_string();
+            emettre("erreur", 0, message.clone());
+            Err(message)
+        }
+    }
+}
+
 #[tauri::command]
 async fn requete_native(
     methode: String,
@@ -350,6 +437,7 @@ pub fn run() {
             info_serveur_local,
             decouvrir_serveurs,
             requete_native,
+            installer_mise_a_jour,
             sonder_serveur,
             ws_connecter,
             ws_envoyer,

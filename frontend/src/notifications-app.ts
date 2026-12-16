@@ -5,7 +5,7 @@ import { api } from "./api";
 import { fenetre, h, icone, toast } from "./dom";
 import { bus, ecrireLocal, lireLocal } from "./etat";
 import { nombre, t } from "./i18n";
-import { estAndroid, estTauri, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
+import { ecouterNatif, estAndroid, estTauri, natif, notifier, preparerNotifications, ouvrirExterne, versionApp } from "./plateforme";
 
 /** Dernière release publiée (renvoyée par le serveur depuis GitHub). */
 interface DerniereRelease {
@@ -127,9 +127,13 @@ async function verifierMajApp(): Promise<void> {
   // Téléchargement : APK direct sur Android, sinon la page de la release.
   const lienTelecharger = (estAndroid && r.apk) || r.url || `https://github.com/hugu641/Scantock/releases/latest`;
 
-  // Android : téléchargement et installation dans l'application (pont natif ScantockMaj).
+  // Mise à jour dans l'application, sans passer par une page GitHub :
+  // - Android : pont natif ScantockMaj (télécharge l'APK puis ouvre l'installation) ;
+  // - Windows (application) : l'installateur est téléchargé puis lancé.
   const pontNatif = (window as unknown as { ScantockMaj?: { installer(url: string): void } }).ScantockMaj;
-  const installerDansApp = estAndroid && !!r.apk && !!pontNatif;
+  const surWindows = estTauri && !estAndroid && /windows/i.test(navigator.userAgent);
+  const lienDirect = estAndroid ? r.apk : surWindows ? r.installeur_windows : null;
+  const installerDansApp = !!lienDirect && (estAndroid ? !!pontNatif : surWindows);
   const etatMaj = h("div", { class: "maj-etat discret petit" });
   const barre = h("div", { class: "maj-barre", hidden: true }, h("div", { class: "maj-barre-remplie" }));
   const boutonTelecharger = h(
@@ -138,32 +142,40 @@ async function verifierMajApp(): Promise<void> {
     icone("telecharger"),
     installerDansApp ? t("maj_app.installer") : t("maj_app.telecharger"),
   );
+  const surEtat = (e: EtatMajNatif) => {
+    if (e.etat === "telechargement") {
+      barre.hidden = false;
+      (barre.firstElementChild as HTMLElement).style.width = `${e.valeur}%`;
+      etatMaj.textContent = t("maj_app.telechargement", { pct: e.valeur });
+    } else if (e.etat === "installation") {
+      etatMaj.textContent = surWindows ? t("maj_app.installation_pc") : t("maj_app.installation");
+    } else if (e.etat === "permission") {
+      etatMaj.textContent = t("maj_app.permission");
+      boutonTelecharger.removeAttribute("disabled");
+    } else if (e.etat === "erreur") {
+      // Repli : on ouvre le téléchargement dans le navigateur.
+      etatMaj.textContent = t("maj_app.echec", { detail: e.message });
+      boutonTelecharger.removeAttribute("disabled");
+      void ouvrirExterne(lienTelecharger);
+    }
+  };
   boutonTelecharger.addEventListener("click", () => {
-    if (!installerDansApp || !pontNatif || !r.apk) {
+    if (!installerDansApp || !lienDirect) {
       void ouvrirExterne(lienTelecharger);
       f.fermer();
       return;
     }
     boutonTelecharger.setAttribute("disabled", "");
-    (window as unknown as { __majEtat?: (e: EtatMajNatif) => void }).__majEtat = (e) => {
-      if (e.etat === "telechargement") {
-        barre.hidden = false;
-        (barre.firstElementChild as HTMLElement).style.width = `${e.valeur}%`;
-        etatMaj.textContent = t("maj_app.telechargement", { pct: e.valeur });
-      } else if (e.etat === "installation") {
-        etatMaj.textContent = t("maj_app.installation");
-      } else if (e.etat === "permission") {
-        etatMaj.textContent = t("maj_app.permission");
-        boutonTelecharger.removeAttribute("disabled");
-      } else if (e.etat === "erreur") {
-        // Repli : on ouvre le téléchargement dans le navigateur.
-        etatMaj.textContent = t("maj_app.echec", { detail: e.message });
-        boutonTelecharger.removeAttribute("disabled");
-        void ouvrirExterne(lienTelecharger);
-      }
-    };
     etatMaj.textContent = t("maj_app.telechargement", { pct: 0 });
-    pontNatif.installer(r.apk);
+    if (surWindows) {
+      void ecouterNatif<{ etat: EtatMajNatif["etat"]; pourcentage: number; message: string }>("scantock-maj", (e) =>
+        surEtat({ etat: e.etat, valeur: e.pourcentage, message: e.message }),
+      );
+      natif.installerMiseAJour(lienDirect).catch((e) => surEtat({ etat: "erreur", valeur: 0, message: String(e) }));
+    } else if (pontNatif) {
+      (window as unknown as { __majEtat?: (e: EtatMajNatif) => void }).__majEtat = surEtat;
+      pontNatif.installer(lienDirect);
+    }
   });
 
   let f: { fermer: () => void; corps: HTMLElement };

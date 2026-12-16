@@ -69,6 +69,7 @@ export const natif = {
   wsConnecter: (url: string, empreinte: string | null) => invoquer<void>("ws_connecter", { url, empreinte }),
   wsEnvoyer: (texte: string) => invoquer<void>("ws_envoyer", { texte }),
   wsFermer: () => invoquer<void>("ws_fermer"),
+  installerMiseAJour: (url: string) => invoquer<void>("installer_mise_a_jour", { url }),
 };
 
 /** Écoute un événement émis par la partie Rust de l'application. */
