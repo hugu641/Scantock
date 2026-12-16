@@ -521,3 +521,39 @@ async fn acces_limite_par_emplacement() {
     assert!(u.restreint);
     assert_eq!(u.portee(), Some(vec![]));
 }
+
+#[tokio::test]
+async fn previsions_de_consommation() {
+    let b = base().await;
+    let rapide = produit(&b, "RAPIDE", 10.0).await;
+    let lent = produit(&b, "LENT", 500.0).await;
+    produit(&b, "INERTE", 5.0).await;
+    // 30 unités sorties récemment sur « rapide », 1 sur « lent ».
+    b.enregistrer_mouvement(rapide.id, &demande(TypeMouvement::Entree, 20.0), None)
+        .await
+        .unwrap();
+    b.enregistrer_mouvement(rapide.id, &demande(TypeMouvement::Sortie, 28.0), None)
+        .await
+        .unwrap();
+    b.enregistrer_mouvement(lent.id, &demande(TypeMouvement::Sortie, 1.0), None)
+        .await
+        .unwrap();
+    let p = b.previsions(None).await.unwrap();
+    // Seuls les articles qui bougent (ou sont à surveiller) apparaissent.
+    assert!(p
+        .iter()
+        .all(|x| x.nom != "Produit INERTE" || x.niveau != crate::previsions::Niveau::Ok));
+    let r = p.iter().find(|x| x.produit_id == rapide.id).unwrap();
+    assert_eq!(r.sorties, 28.0);
+    assert!(
+        r.par_jour > 3.0,
+        "historique court : divisé par 7 jours au plus"
+    );
+    assert_eq!(r.niveau, crate::previsions::Niveau::Urgent);
+    assert!(r.a_racheter > 0.0);
+    // Le plus urgent vient en premier ; « lent » n'est pas urgent.
+    assert_eq!(p[0].produit_id, rapide.id);
+    let l = p.iter().find(|x| x.produit_id == lent.id).unwrap();
+    assert_eq!(l.niveau, crate::previsions::Niveau::Ok);
+    assert_eq!(l.a_racheter, 0.0);
+}

@@ -12,6 +12,7 @@ pub mod auth;
 pub mod codes;
 pub mod erreur;
 pub mod etat;
+pub mod ia;
 pub mod import_assistant;
 pub mod maj;
 pub mod push;

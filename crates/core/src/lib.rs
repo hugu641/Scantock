@@ -11,6 +11,7 @@ pub mod import_fichier;
 pub mod modeles;
 pub mod mouvements;
 pub mod postes;
+pub mod previsions;
 pub mod produits;
 pub mod referentiels;
 pub mod suggestions;

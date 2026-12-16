@@ -201,6 +201,8 @@ pub fn routes() -> Router<Etat> {
             post(abonner_push).delete(desabonner_push),
         )
         .route("/push/test", post(tester_push))
+        .route("/previsions", get(previsions))
+        .route("/ia/conseils", post(conseils_ia))
         .route(
             "/mise-a-jour",
             get(etat_mise_a_jour).post(demander_mise_a_jour),
@@ -772,7 +774,7 @@ async fn supprimer_utilisateur(
 // ----------------------------------------------------------------- Réglages
 
 /// Clés secrètes : jamais renvoyées en clair.
-const CLES_SECRETES: &[&str] = &["smtp_mot_de_passe", "alerte_ntfy_jeton"];
+const CLES_SECRETES: &[&str] = &["smtp_mot_de_passe", "alerte_ntfy_jeton", "ia_cle"];
 
 /// Réglages visibles par un utilisateur : la configuration des alertes est réservée
 /// aux administrateurs, et les secrets sont masqués.
@@ -780,7 +782,9 @@ fn reglages_visibles(mut r: BTreeMap<String, String>, admin: bool) -> BTreeMap<S
     // La clé privée des notifications push ne sort jamais du serveur.
     r.retain(|k, _| !k.starts_with("push_vapid"));
     if !admin {
-        r.retain(|k, _| !k.starts_with("smtp_") && !k.starts_with("alerte_"));
+        r.retain(|k, _| {
+            !k.starts_with("smtp_") && !k.starts_with("alerte_") && !k.starts_with("ia_")
+        });
     }
     for k in CLES_SECRETES {
         if let Some(v) = r.get_mut(*k) {
@@ -814,6 +818,25 @@ async fn modifier_reglages(
     etat.base.modifier_reglages(&r).await?;
     etat.diffuser(Evenement::Reglages);
     Ok(Json(reglages_visibles(etat.base.reglages().await?, true)))
+}
+
+// ------------------------------------------------------ Prévisions et IA
+
+/// Consommation estimée de chaque article (limitée aux emplacements autorisés).
+async fn previsions(
+    State(etat): State<Etat>,
+    auth: Auth,
+) -> ApiResultat<Json<Vec<scantock_core::previsions::Prevision>>> {
+    Ok(Json(etat.base.previsions(auth.0.portee()).await?))
+}
+
+/// Conseils rédigés par l'IA configurée par l'administrateur (facultatif).
+async fn conseils_ia(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    let liste = etat.base.previsions(auth.0.portee()).await?;
+    let texte = crate::ia::conseils(&etat.base, &liste)
+        .await
+        .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+    Ok(Json(json!({ "conseils": texte })))
 }
 
 // ------------------------------------------------------ Notifications push

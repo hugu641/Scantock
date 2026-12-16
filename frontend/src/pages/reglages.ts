@@ -228,6 +228,51 @@ function sectionApparence(): HTMLElement {
   return section(t("reglages.apparence"), "reglages", champ(t("reglages.theme"), choix, t("reglages.theme_aide")));
 }
 
+// ------------------------------------------------- Assistant IA
+
+function sectionIa(): HTMLElement {
+  const r = etat.reglages;
+  const url = h("input", { type: "url", placeholder: "https://generativelanguage.googleapis.com/v1beta/openai", props: { value: r.ia_url ?? "" } });
+  const modele = h("input", { type: "text", placeholder: "gemini-2.0-flash", props: { value: r.ia_modele ?? "" } });
+  const cle = h("input", { type: "password", autocomplete: "new-password", props: { value: r.ia_cle ?? "" } });
+  const preset = (libelle: string, u: string, m: string) => {
+    const b = h("button", { class: "btn btn-petit", type: "button" }, libelle);
+    b.addEventListener("click", () => {
+      url.value = u;
+      modele.value = m;
+    });
+    return b;
+  };
+  const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
+  const sauver = async () => {
+    etat.reglages = await api("PUT", "/reglages", { ia_url: url.value.trim(), ia_modele: modele.value.trim(), ia_cle: cle.value });
+  };
+  enregistrer.addEventListener("click", () =>
+    void occupe(enregistrer, async () => {
+      await sauver();
+      toast(t("reglages.enregistres"), "succes");
+    }),
+  );
+  const tester = h("button", { class: "btn" }, t("ia.tester"));
+  tester.addEventListener("click", () =>
+    void occupe(tester, async () => {
+      await sauver();
+      const rep = await api<{ conseils: string }>("POST", "/ia/conseils");
+      toast(t("ia.test_ok", { texte: rep.conseils.slice(0, 120) }), "succes", 6000);
+    }),
+  );
+  return section(
+    t("ia.section"),
+    "idee",
+    h("p", { class: "discret petit" }, t("ia.aide")),
+    h("div", { class: "actions" }, preset(t("ia.preset_gemini"), "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash"), preset(t("ia.preset_groq"), "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile")),
+    champ(t("ia.url"), url),
+    champ(t("ia.modele"), modele),
+    champ(t("ia.cle"), cle, t("ia.cle_aide")),
+    h("div", { class: "actions" }, enregistrer, tester),
+  );
+}
+
 // ------------------------------------------------- Notifications push
 
 function sectionPush(): HTMLElement {
@@ -853,6 +898,7 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         { class: "grille-reglages" },
         sectionEntreprise(),
         peut("admin") ? sectionAlertes() : null,
+        peut("admin") ? sectionIa() : null,
         sectionApparence(),
         !estTauri && pushPossible() ? sectionPush() : null,
         sectionConnexion(),

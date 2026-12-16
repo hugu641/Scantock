@@ -414,6 +414,8 @@ async fn ws_fermer(etat: State<'_, EtatApp>) -> Resultat<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Mise à jour terminée : l'installateur téléchargé ne doit pas rester sur le PC.
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("scantock-mise-a-jour"));
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

@@ -25,6 +25,15 @@ class MiseAJourApk(private val activite: Activity, private val webView: WebView)
     private val prefixeAutorise = "https://github.com/hugu641/Scantock/releases/download/"
     @Volatile private var enCours = false
 
+    init {
+        // Au lancement : l'APK d'une mise à jour précédente n'a plus rien à faire sur le téléphone.
+        try {
+            File(activite.cacheDir, "mise-a-jour").deleteRecursively()
+        } catch (_: Exception) {
+            // sans importance
+        }
+    }
+
     /** Informe la page : état « telechargement », « installation », « permission » ou « erreur ». */
     private fun etat(etat: String, valeur: Number = 0, message: String = "") {
         val json = JSONObject().put("etat", etat).put("valeur", valeur).put("message", message)
