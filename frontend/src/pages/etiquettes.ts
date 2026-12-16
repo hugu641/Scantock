@@ -1,12 +1,12 @@
 // Étiquettes : planches A4 ou imprimante d'étiquettes, en QR code ou Code128.
 
-import { api, requete, urlImage } from "../api";
+import { api, requete, urlImage, urlServeur } from "../api";
 import { carteProduit, vide } from "../composants";
 import { champ, differer, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
 import { devise, ecrireLocal, etat, lireLocal, peut, suiviPrix } from "../etat";
 import { montant, t } from "../i18n";
 import type { Parametres } from "../main";
-import type { Produit } from "../types";
+import type { InfoConnexion, Produit } from "../types";
 
 /** Format d'étiquette (dimensions en millimètres). */
 interface Format {
@@ -199,6 +199,17 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   const o = lireOptions();
   const selection = new Map<string, Etiquette>();
   const images = new Map<string, string>();
+
+  // Base réelle du serveur pour les QR « catégorie » : il faut une adresse
+  // joignable par un autre appareil (IP du réseau local), pas l'origine interne
+  // de l'application (« tauri.localhost ») ni « 127.0.0.1 ». Le serveur la connaît.
+  let baseLien = urlServeur();
+  void api<InfoConnexion>("GET", "/connexion-info")
+    .then((info) => {
+      const adresse = info.adresses.find((a) => a.url.startsWith("http"));
+      if (adresse) baseLien = adresse.url.replace(/\/+$/, "");
+    })
+    .catch(() => undefined);
 
   const sauver = () => ecrireLocal("etiquettes:options", JSON.stringify({ ...o, decalage: 0 }));
 
@@ -393,7 +404,7 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
     nom: c.nom,
     detail: "",
     couleur: c.couleur,
-    lien: `${window.location.origin}/#/stock?categorie_id=${c.id}`,
+    lien: `${baseLien}/#/stock?categorie_id=${c.id}`,
   });
   const ajouterCategorie = (c: Cat) => {
     selection.set(`cat:${c.id}`, etiquetteCategorie(c));
