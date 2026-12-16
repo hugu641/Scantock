@@ -8,7 +8,20 @@
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# Connexions lentes ou IPv6 défaillant : npm peut s'arrêter avec « Exit handler
+# never called! ». On privilégie l'IPv4, on limite les connexions simultanées,
+# on garde les paquets déjà téléchargés (cache) et on réessaie jusqu'à 3 fois.
+ENV NODE_OPTIONS=--dns-result-order=ipv4first
+RUN --mount=type=cache,target=/root/.npm \
+    npm config set fetch-retries 5 \
+    && npm config set fetch-retry-mintimeout 20000 \
+    && npm config set fetch-retry-maxtimeout 120000 \
+    && npm config set fetch-timeout 600000 \
+    && npm config set maxsockets 4 \
+    && for essai in 1 2 3; do \
+         npm ci --no-audit --no-fund --prefer-offline && exit 0; \
+         echo "npm ci a échoué (essai $essai/3), nouvel essai dans 15 s…"; sleep 15; \
+       done; exit 1
 COPY frontend/ ./
 RUN npm run build
 
