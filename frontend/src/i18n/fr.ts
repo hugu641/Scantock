@@ -102,7 +102,9 @@ export const fr: Record<string, string> = {
   // Scanner
   "scan.titre": "Scanner un code",
   "scan.titre_rafale": "Mode rafale",
-  "scan.visez": "Placez le code dans le cadre, à 10–20 cm",
+  "scan.visez": "Placez UN seul code dans le cadre, à 10–20 cm, et gardez-le immobile",
+  "scan.maintenez": "Maintenez… lecture en cours",
+  "scan.plusieurs": "Plusieurs codes dans le cadre : rapprochez-vous d'un seul",
   "scan.terminer": "Terminer",
   "scan.compteur": "{n} lu(s)",
   "scan.https_requis": "La caméra du navigateur nécessite une connexion sécurisée (HTTPS). Ouvrez Scantock via son adresse https:// (port 8443), ou utilisez un scanner USB.",
@@ -708,6 +710,11 @@ export const fr: Record<string, string> = {
   "maj_app.pas_de_notes": "Améliorations et corrections diverses.",
   "maj_app.voir_details": "Voir tous les détails",
   "maj_app.telecharger": "Télécharger",
+  "maj_app.installer": "Mettre à jour",
+  "maj_app.telechargement": "Téléchargement… {pct} %",
+  "maj_app.installation": "Ouverture de l'installation : confirmez pour terminer.",
+  "maj_app.permission": "Autorisez Scantock à installer des applications dans les réglages qui viennent de s'ouvrir, puis revenez et appuyez de nouveau sur « Mettre à jour ».",
+  "maj_app.echec": "Échec de la mise à jour automatique ({detail}). Le téléchargement s'ouvre dans le navigateur.",
   "maj_app.plus_tard": "Plus tard",
   "maj_app.ignorer": "Ignorer cette version",
 };

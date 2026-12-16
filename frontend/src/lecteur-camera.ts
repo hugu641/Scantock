@@ -8,6 +8,7 @@
 /** Résultat minimal d'un détecteur (API BarcodeDetector). */
 interface Detection {
   rawValue: string;
+  boundingBox?: { x: number; y: number; width: number; height: number };
 }
 
 interface Detecteur {
@@ -191,10 +192,23 @@ export function zoneDuCadre(video: HTMLVideoElement, cadre: HTMLElement): Rectan
   return { x: Math.round(x1), y: Math.round(y1), l: Math.round(x2 - x1), h: Math.round(y2 - y1) };
 }
 
+/** Durée pendant laquelle un code doit rester visé avant d'être validé. */
+export const DUREE_VISEE_MS = 700;
+
+/** État du visage de visée, pour guider l'utilisateur. */
+export interface EtatVisee {
+  /** « aucun » : rien dans le cadre ; « plusieurs » : trop de codes ; « vise » : un code en cours de validation. */
+  etat: "aucun" | "plusieurs" | "vise";
+  /** Avancement de la validation, de 0 à 1. */
+  progression: number;
+}
+
 /**
- * Analyse la vidéo en continu et appelle `surCode` à chaque code lu.
+ * Analyse la vidéo en continu et appelle `surCode` quand UN code est resté
+ * visé dans le cadre pendant `DUREE_VISEE_MS` (lecture volontaire : on a le temps
+ * de viser, et les codes voisins collés ensemble ne sont pas lus d'un coup).
  * Si `cadre` est fourni, seule la partie de l'image située dans ce cadre est
- * analysée : un code visible ailleurs à l'écran est ignoré.
+ * analysée. Si plusieurs codes différents sont dans le cadre, rien n'est validé.
  * Renvoie une fonction d'arrêt.
  */
 export function analyser(
@@ -202,6 +216,7 @@ export function analyser(
   detecteur: Detecteur,
   surCode: (code: string) => void,
   cadre?: HTMLElement,
+  surEtat?: (e: EtatVisee) => void,
 ): () => void {
   let actif = true;
   const toile = document.createElement("canvas");
@@ -218,6 +233,16 @@ export function analyser(
     contexte.drawImage(video, z.x, z.y, z.l, z.h, 0, 0, z.l, z.h);
     return toile;
   };
+  let candidat = "";
+  let debutVisee = 0;
+  let dernierVu = 0;
+  let dernierEtat = "";
+  const signaler = (e: EtatVisee) => {
+    const cle = e.etat + Math.round(e.progression * 20);
+    if (cle === dernierEtat) return;
+    dernierEtat = cle;
+    surEtat?.(e);
+  };
   const boucle = async () => {
     while (actif) {
       const debut = performance.now();
@@ -225,8 +250,31 @@ export function analyser(
         try {
           const image = source();
           const resultats = image ? await detecteur.detect(image) : [];
-          const valeur = resultats.find((r) => r.rawValue)?.rawValue;
-          if (valeur && actif) surCode(valeur);
+          const valeurs = [...new Set(resultats.map((r) => r.rawValue).filter(Boolean))];
+          const maintenant = performance.now();
+          if (valeurs.length > 1) {
+            // Plusieurs codes dans le cadre : on ne devine pas lequel est voulu.
+            candidat = "";
+            signaler({ etat: "plusieurs", progression: 0 });
+          } else if (valeurs.length === 1) {
+            const v = valeurs[0];
+            if (v !== candidat) {
+              candidat = v;
+              debutVisee = maintenant;
+            }
+            dernierVu = maintenant;
+            const progression = Math.min(1, (maintenant - debutVisee) / DUREE_VISEE_MS);
+            signaler({ etat: "vise", progression });
+            if (progression >= 1 && actif) {
+              surCode(v);
+              candidat = "";
+              signaler({ etat: "aucun", progression: 0 });
+            }
+          } else {
+            // Une courte perte de lecture (flou, tremblement) ne remet pas à zéro.
+            if (candidat && maintenant - dernierVu > 300) candidat = "";
+            if (!candidat) signaler({ etat: "aucun", progression: 0 });
+          }
         } catch {
           /* image non exploitable : on continue */
         }

@@ -1627,20 +1627,81 @@ a.ligne-mouvement:hover {
 
 /* Cadre de visée : seule l'image à l'intérieur du cadre est analysée. */
 .scan-viseur {
+  --p: 0;
   position: absolute;
   inset: 0;
   margin: auto;
-  width: min(80vw, 420px);
-  height: min(55vw, 280px);
-  border: 3px solid rgb(255 255 255 / 85%);
-  border-radius: 16px;
-  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 35%);
+  width: min(72vw, 340px);
+  height: min(60vw, 280px);
+  border-radius: 18px;
+  /* Tout ce qui est hors du cadre est assombri : on voit où viser. */
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
   pointer-events: none;
-  transition: border-color 0.15s;
+  /* Quatre coins nets, bien visibles. */
+  --coin: #fff;
+  background:
+    linear-gradient(var(--coin), var(--coin)) top left / 34px 5px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) top left / 5px 34px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) top right / 34px 5px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) top right / 5px 34px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) bottom left / 34px 5px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) bottom left / 5px 34px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) bottom right / 34px 5px no-repeat,
+    linear-gradient(var(--coin), var(--coin)) bottom right / 5px 34px no-repeat;
+}
+
+/* Ligne de balayage : le scanner « cherche ». */
+.scan-viseur::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 10px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 75%);
+  animation: scan-balayage 2.2s ease-in-out infinite alternate;
+}
+
+/* Barre d'avancement : le code doit rester visé un instant avant d'être validé. */
+.scan-viseur::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -22px;
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(#4ade80, #4ade80) left / calc(var(--p) * 100%) 100% no-repeat, rgb(255 255 255 / 25%);
+}
+
+.scan-viseur[data-etat="vise"] {
+  --coin: #facc15;
+}
+
+.scan-viseur[data-etat="vise"]::before {
+  opacity: 0;
+}
+
+.scan-viseur[data-etat="plusieurs"] {
+  --coin: #f87171;
 }
 
 .scan-plein-ecran.lu .scan-viseur {
-  border-color: #4ade80;
+  --coin: #4ade80;
+}
+
+@keyframes scan-balayage {
+  to {
+    top: calc(100% - 12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-viseur::before {
+    animation: none;
+    top: 50%;
+  }
 }
 
 .scan-controles {
@@ -2712,4 +2773,28 @@ pre.exemple {
   width: 1.2em;
   height: 1.2em;
   vertical-align: -0.2em;
+}
+
+/* Mise à jour de l'application : progression du téléchargement */
+.maj-barre {
+  height: 6px;
+  margin-top: 0.75rem;
+  border-radius: 6px;
+  background: var(--bordure, rgb(128 128 128 / 25%));
+  overflow: hidden;
+}
+
+.maj-barre-remplie {
+  height: 100%;
+  width: 0;
+  background: #16a34a;
+  transition: width 0.2s;
+}
+
+.maj-etat:empty {
+  display: none;
+}
+
+.maj-etat {
+  margin-top: 0.5rem;
 }

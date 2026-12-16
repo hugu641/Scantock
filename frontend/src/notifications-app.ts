@@ -104,6 +104,12 @@ function formaterNotes(notes: string): string[] {
  * « Plus tard » referme sans rien enregistrer : le popup réapparaît au prochain
  * lancement. « Ignorer cette version » n'affiche plus cette version précise.
  */
+interface EtatMajNatif {
+  etat: "telechargement" | "installation" | "permission" | "erreur";
+  valeur: number;
+  message: string;
+}
+
 async function verifierMajApp(): Promise<void> {
   const vApp = await versionApp();
   if (!vApp) return;
@@ -120,6 +126,45 @@ async function verifierMajApp(): Promise<void> {
   const nouveautes = formaterNotes(r.notes);
   // Téléchargement : APK direct sur Android, sinon la page de la release.
   const lienTelecharger = (estAndroid && r.apk) || r.url || `https://github.com/hugu641/Scantock/releases/latest`;
+
+  // Android : téléchargement et installation dans l'application (pont natif ScantockMaj).
+  const pontNatif = (window as unknown as { ScantockMaj?: { installer(url: string): void } }).ScantockMaj;
+  const installerDansApp = estAndroid && !!r.apk && !!pontNatif;
+  const etatMaj = h("div", { class: "maj-etat discret petit" });
+  const barre = h("div", { class: "maj-barre", hidden: true }, h("div", { class: "maj-barre-remplie" }));
+  const boutonTelecharger = h(
+    "button",
+    { class: "btn btn-primaire" },
+    icone("telecharger"),
+    installerDansApp ? t("maj_app.installer") : t("maj_app.telecharger"),
+  );
+  boutonTelecharger.addEventListener("click", () => {
+    if (!installerDansApp || !pontNatif || !r.apk) {
+      void ouvrirExterne(lienTelecharger);
+      f.fermer();
+      return;
+    }
+    boutonTelecharger.setAttribute("disabled", "");
+    (window as unknown as { __majEtat?: (e: EtatMajNatif) => void }).__majEtat = (e) => {
+      if (e.etat === "telechargement") {
+        barre.hidden = false;
+        (barre.firstElementChild as HTMLElement).style.width = `${e.valeur}%`;
+        etatMaj.textContent = t("maj_app.telechargement", { pct: e.valeur });
+      } else if (e.etat === "installation") {
+        etatMaj.textContent = t("maj_app.installation");
+      } else if (e.etat === "permission") {
+        etatMaj.textContent = t("maj_app.permission");
+        boutonTelecharger.removeAttribute("disabled");
+      } else if (e.etat === "erreur") {
+        // Repli : on ouvre le téléchargement dans le navigateur.
+        etatMaj.textContent = t("maj_app.echec", { detail: e.message });
+        boutonTelecharger.removeAttribute("disabled");
+        void ouvrirExterne(lienTelecharger);
+      }
+    };
+    etatMaj.textContent = t("maj_app.telechargement", { pct: 0 });
+    pontNatif.installer(r.apk);
+  });
 
   let f: { fermer: () => void; corps: HTMLElement };
   const contenu = h(
@@ -155,13 +200,10 @@ async function verifierMajApp(): Promise<void> {
       "div",
       { class: "actions maj-actions" },
       h("button", { class: "btn", on: { click: () => f.fermer() } }, t("maj_app.plus_tard")),
-      h(
-        "button",
-        { class: "btn btn-primaire", on: { click: () => { void ouvrirExterne(lienTelecharger); f.fermer(); } } },
-        icone("telecharger"),
-        t("maj_app.telecharger"),
-      ),
+      boutonTelecharger,
     ),
+    barre,
+    etatMaj,
     h(
       "button",
       {

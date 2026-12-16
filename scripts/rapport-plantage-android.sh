@@ -46,4 +46,27 @@ open(chemin, "w", encoding="utf-8").write(s)
 PY
     echo "Rapport de plantage branché dans MainActivity."
 fi
+# 3) Mise à jour de l'application depuis l'application (téléchargement + installation de l'APK).
+sed "s/^package .*/package $paquet/" "$racine/app/android/MiseAJourApk.kt" > "$dossier/MiseAJourApk.kt"
+if ! grep -q "MiseAJourApk" "$activite"; then
+    python3 - "$activite" <<'PY'
+import sys
+chemin = sys.argv[1]
+s = open(chemin, encoding="utf-8").read()
+methode = (
+    "\n  override fun onWebViewCreate(webView: android.webkit.WebView) {\n"
+    "    super.onWebViewCreate(webView)\n"
+    "    webView.addJavascriptInterface(MiseAJourApk(this, webView), \"ScantockMaj\")\n"
+    "  }\n"
+)
+fin = s.rstrip().rfind("}")
+s = s[:fin].rstrip("\n") + "\n" + methode + s[fin:]
+open(chemin, "w", encoding="utf-8").write(s)
+PY
+    echo "Mise à jour intégrée branchée dans MainActivity."
+fi
+manifeste="$android/app/src/main/AndroidManifest.xml"
+if [ -f "$manifeste" ] && ! grep -q "REQUEST_INSTALL_PACKAGES" "$manifeste"; then
+    sed -i '0,/<uses-permission /s//<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" \/>\n    <uses-permission /' "$manifeste"
+fi
 echo "Rapport de plantage installé ($paquet)."

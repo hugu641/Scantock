@@ -112,7 +112,16 @@ export function cameraDisponible(): boolean {
 
 /** Ouvre le scanner caméra en plein écran. */
 export async function scannerCamera(options: OptionsScan): Promise<void> {
-  if (estMobileTauri) return scannerNatif(options);
+  if (estMobileTauri) {
+    // Scanner à cadre de visée (celui du navigateur) ; si la caméra de la
+    // WebView ne s'ouvre pas, on retombe sur le scanner natif plein écran.
+    if (navigator.mediaDevices) {
+      let repli = false;
+      await scannerNavigateur(options, () => (repli = true));
+      if (!repli) return;
+    }
+    return scannerNatif(options);
+  }
   if (!cameraDisponible()) throw new Error(t("scan.https_requis"));
   return scannerNavigateur(options);
 }
@@ -144,7 +153,7 @@ async function scannerNatif(options: OptionsScan): Promise<void> {
 }
 
 /** Scan dans le navigateur : caméra haute résolution + détecteur natif ou ZXing. */
-async function scannerNavigateur(options: OptionsScan): Promise<void> {
+async function scannerNavigateur(options: OptionsScan, surEchecCamera?: () => void): Promise<void> {
   const { analyser, cameras, obtenirDetecteur, ouvrirCamera, torche, zoomer } = await import("./lecteur-camera");
   return new Promise<void>((resoudre) => {
     const video = h("video", { class: "scan-flux", playsinline: true, muted: true, autoplay: true });
@@ -201,9 +210,10 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
       if (ferme || traitement) return;
       const code = normaliserCode(texte);
       if (!code) return;
-      // Anti-rebond : le même code n'est pas relu pendant 1,5 s.
+      // Anti-rebond : le même code n'est pas relu pendant 3 s (on a le temps
+      // de déplacer le téléphone sur l'article suivant).
       const maintenant = Date.now();
-      if ((derniersCodes.get(code) ?? 0) > maintenant - 1500) return;
+      if ((derniersCodes.get(code) ?? 0) > maintenant - 3000) return;
       derniersCodes.set(code, maintenant);
       traitement = true;
       bip(true);
@@ -281,9 +291,26 @@ async function scannerNavigateur(options: OptionsScan): Promise<void> {
           return;
         }
         camera = cam;
-        arreterAnalyse = analyser(video, detecteur, (c) => void surLecture(c), viseur);
+        arreterAnalyse = analyser(video, detecteur, (c) => void surLecture(c), viseur, (e) => {
+          viseur.dataset.etat = e.etat;
+          viseur.style.setProperty("--p", String(e.progression));
+          // Les messages de résultat (succès / erreur) restent affichés tant qu'on ne vise rien de nouveau.
+          if (e.etat === "plusieurs") {
+            remplacer(message, t("scan.plusieurs"));
+            message.className = "scan-message erreur";
+          } else if (e.etat === "vise") {
+            remplacer(message, t("scan.maintenez"));
+            message.className = "scan-message";
+          }
+        });
         void majControles();
       } catch (e) {
+        if (surEchecCamera && !camera) {
+          // Caméra de la WebView indisponible : on laisse l'appelant basculer sur le scanner natif.
+          surEchecCamera();
+          fermer();
+          return;
+        }
         remplacer(message, t("scan.camera_impossible", { detail: String((e as Error)?.message ?? e) }));
         message.className = "scan-message erreur";
       }
