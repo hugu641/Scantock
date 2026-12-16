@@ -22,8 +22,13 @@ export const estMobileTauri = estTauri && estAndroid;
 export interface ConfigApp {
   /** `null` au premier lancement. */
   mode: "serveur" | "client" | null;
-  /** URL du serveur (mode client). */
+  /** URL du serveur (mode client) : adresse principale / dernière qui a répondu. */
   url: string | null;
+  /**
+   * Adresses candidates du serveur (locale, publique…). L'application essaie
+   * chacune et utilise automatiquement celle qui répond. Omis = déduit de `url`.
+   */
+  urls?: string[];
   /** Empreinte SHA-256 du certificat épinglé (mode client HTTPS). */
   empreinte: string | null;
 }

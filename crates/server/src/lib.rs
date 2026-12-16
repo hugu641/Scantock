@@ -91,8 +91,41 @@ pub fn contenu_qr(url: &str, empreinte: Option<&str>) -> String {
     }
 }
 
+/// URLs des adresses du réseau local détectées (HTTPS puis HTTP), d'après la
+/// configuration d'écoute. Toujours calculées, indépendamment des URLs publiques.
+fn urls_locales(config: &Config) -> Vec<String> {
+    let ips: Vec<String> = match config.adresse {
+        IpAddr::V4(ip) if ip.is_unspecified() => reseau::adresses_locales()
+            .into_iter()
+            .map(|ip| ip.to_string())
+            .collect(),
+        IpAddr::V6(ip) if ip.is_unspecified() => reseau::adresses_locales()
+            .into_iter()
+            .map(|ip| ip.to_string())
+            .collect(),
+        ip => vec![ip.to_string()],
+    };
+    let ips = if ips.is_empty() {
+        vec!["127.0.0.1".to_string()]
+    } else {
+        ips
+    };
+    let mut urls = Vec::new();
+    for ip in &ips {
+        if let Some(p) = config.port_https {
+            urls.push(format!("https://{ip}:{p}"));
+        }
+    }
+    for ip in &ips {
+        urls.push(format!("http://{ip}:{}", config.port_http));
+    }
+    urls
+}
+
 /// Construit les informations de connexion affichées aux utilisateurs.
 pub fn info_connexion(config: &Config, empreinte: Option<String>) -> InfoConnexion {
+    let locales = urls_locales(config);
+    // Adresses annoncées (QR) : publiques si configurées, sinon les locales.
     let mut urls: Vec<String> = config
         .urls_publiques
         .iter()
@@ -100,30 +133,7 @@ pub fn info_connexion(config: &Config, empreinte: Option<String>) -> InfoConnexi
         .filter(|u| !u.is_empty())
         .collect();
     if urls.is_empty() {
-        let ips: Vec<String> = match config.adresse {
-            IpAddr::V4(ip) if ip.is_unspecified() => reseau::adresses_locales()
-                .into_iter()
-                .map(|ip| ip.to_string())
-                .collect(),
-            IpAddr::V6(ip) if ip.is_unspecified() => reseau::adresses_locales()
-                .into_iter()
-                .map(|ip| ip.to_string())
-                .collect(),
-            ip => vec![ip.to_string()],
-        };
-        let ips = if ips.is_empty() {
-            vec!["127.0.0.1".to_string()]
-        } else {
-            ips
-        };
-        for ip in &ips {
-            if let Some(p) = config.port_https {
-                urls.push(format!("https://{ip}:{p}"));
-            }
-        }
-        for ip in &ips {
-            urls.push(format!("http://{ip}:{}", config.port_http));
-        }
+        urls = locales.clone();
     }
     InfoConnexion {
         adresses: urls
@@ -133,6 +143,7 @@ pub fn info_connexion(config: &Config, empreinte: Option<String>) -> InfoConnexi
                 qr: contenu_qr(u, empreinte.as_deref()),
             })
             .collect(),
+        adresses_locales: locales,
         empreinte,
         port_http: config.port_http,
         port_https: config.port_https,
@@ -323,4 +334,33 @@ pub async fn demarrer(config: Config) -> Result<Serveur> {
         purge,
         mdns,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Avec une URL publique configurée, elle est bien annoncée (QR), mais les
+    /// adresses locales restent fournies : l'application peut donc se connecter
+    /// à la maison (adresse locale) comme à distance (adresse publique).
+    #[test]
+    fn url_publique_sans_perdre_les_adresses_locales() {
+        let config = Config {
+            adresse: IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            port_http: 8080,
+            port_https: Some(8443),
+            urls_publiques: vec!["https://scantock.example.com:8443".to_string()],
+            ..Default::default()
+        };
+        let info = info_connexion(&config, Some("ab".repeat(32)));
+        // Adresse annoncée = la publique.
+        assert_eq!(info.adresses[0].url, "https://scantock.example.com:8443");
+        // Les adresses locales restent disponibles pour la connexion automatique.
+        assert!(info
+            .adresses_locales
+            .contains(&"https://127.0.0.1:8443".to_string()));
+        assert!(info
+            .adresses_locales
+            .contains(&"http://127.0.0.1:8080".to_string()));
+    }
 }

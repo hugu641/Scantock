@@ -40,8 +40,12 @@ fn texte_erreur(e: impl std::fmt::Display) -> String {
 pub struct ConfigApp {
     /// `serveur`, `client` ou `null` (premier lancement).
     pub mode: Option<String>,
-    /// URL du serveur (mode client).
+    /// URL du serveur (mode client) : adresse principale / dernière qui a répondu.
     pub url: Option<String>,
+    /// Adresses candidates du serveur (locale, publique…). L'application essaie
+    /// chacune et utilise celle qui répond (connexion automatique maison/distance).
+    #[serde(default)]
+    pub urls: Vec<String>,
     /// Empreinte SHA-256 du certificat épinglé.
     pub empreinte: Option<String>,
 }

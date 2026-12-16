@@ -20,30 +20,85 @@ export class ErreurApi extends Error {
   }
 }
 
-let base = "";
+// Adresses candidates du serveur, par ordre de préférence : `bases[0]` est
+// l'adresse active. L'application essaie chacune et promeut celle qui répond
+// (connexion automatique : adresse locale à la maison, publique à distance).
+let bases: string[] = [];
 let empreinte: string | null = null;
 let jeton: string | null = null;
 let surDeconnexion: (() => void) | null = null;
+let surServeurChange: ((urls: string[]) => void) | null = null;
+
+/** Adresse active (vide = même origine que la page). */
+function baseActive(): string {
+  return bases[0] ?? "";
+}
+
+/** Normalise et dédoublonne une liste d'URLs (ordre conservé). */
+function normaliserUrls(urls: string[]): string[] {
+  const vues = new Set<string>();
+  const sortie: string[] = [];
+  for (const u of urls) {
+    const n = u.replace(/\/+$/, "");
+    if (n && !vues.has(n)) {
+      vues.add(n);
+      sortie.push(n);
+    }
+  }
+  return sortie;
+}
 
 /** Configure le serveur cible (vide = même origine que la page). */
 export function configurerServeur(url: string, fp: string | null = null): void {
-  base = url.replace(/\/+$/, "");
-  empreinte = fp && base.startsWith("https://") ? fp : null;
+  configurerServeurs(url ? [url] : [], fp);
+}
+
+/** Configure plusieurs adresses candidates du serveur (connexion automatique). */
+export function configurerServeurs(urls: string[], fp: string | null = null): void {
+  bases = normaliserUrls(urls);
+  empreinte = fp;
+}
+
+/** Empreinte à présenter pour une adresse donnée (uniquement en HTTPS). */
+function empreintePour(b: string): string | null {
+  return empreinte && b.startsWith("https://") ? empreinte : null;
+}
+
+/** Adresses candidates actuelles (ordre de préférence). */
+export function candidatsServeur(): string[] {
+  return [...bases];
+}
+
+/** Empreinte du certificat configuré (brute), indépendamment de l'adresse active. */
+export function empreinteConfiguree(): string | null {
+  return empreinte;
+}
+
+/** À appeler quand l'ordre des adresses change (adresse promue) : pour persister. */
+export function quandServeurChange(fn: (urls: string[]) => void): void {
+  surServeurChange = fn;
+}
+
+/** Place l'adresse `b` en tête (elle vient de répondre) et notifie pour persister. */
+function promouvoir(b: string): void {
+  if (bases[0] === b) return;
+  bases = [b, ...bases.filter((u) => u !== b)];
+  surServeurChange?.([...bases]);
 }
 
 /** URL de base du serveur (vide si même origine). */
 export function urlServeur(): string {
-  return base || window.location.origin;
+  return baseActive() || window.location.origin;
 }
 
 /** Vrai si les requêtes passent par la partie native (application Tauri). */
 export function transportNatif(): boolean {
-  return estTauri && base !== "";
+  return estTauri && baseActive() !== "";
 }
 
-/** Empreinte épinglée. */
+/** Empreinte épinglée pour l'adresse active. */
 export function empreinteEpinglee(): string | null {
-  return empreinte;
+  return empreintePour(baseActive());
 }
 
 export function definirJeton(j: string | null): void {
@@ -91,29 +146,43 @@ async function envoyer(
   corps?: Blob | ArrayBuffer | Uint8Array | string,
   typeContenu?: string,
 ): Promise<ReponseBrute> {
-  const url = `${base}/api/v1${chemin}`;
   const entetes: [string, string][] = [];
   if (jeton) entetes.push(["Authorization", `Bearer ${jeton}`]);
   if (typeContenu) entetes.push(["Content-Type", typeContenu]);
 
   if (transportNatif()) {
-    const r = await natif.requete({
-      methode,
-      url,
-      entetes,
-      corps: corps === undefined ? null : await octetsVersBase64(corps),
-      empreinte,
-    });
-    const octets = base64VersOctets(r.corps);
-    const blob = new Blob([octets as BlobPart], { type: r.type_contenu });
-    return {
-      statut: r.statut,
-      typeContenu: r.type_contenu,
-      blob: async () => blob,
-      texte: async () => new TextDecoder().decode(octets),
-    };
+    const corpsB64 = corps === undefined ? null : await octetsVersBase64(corps);
+    // Essaie chaque adresse candidate : une erreur de connexion (serveur
+    // injoignable) passe à la suivante ; une réponse HTTP (même 4xx/5xx) est
+    // renvoyée telle quelle. L'adresse qui répond est promue en tête.
+    const candidats = [...bases];
+    for (let i = 0; i < candidats.length; i++) {
+      const b = candidats[i];
+      try {
+        const r = await natif.requete({
+          methode,
+          url: `${b}/api/v1${chemin}`,
+          entetes,
+          corps: corpsB64,
+          empreinte: empreintePour(b),
+        });
+        if (i > 0) promouvoir(b);
+        const octets = base64VersOctets(r.corps);
+        const blob = new Blob([octets as BlobPart], { type: r.type_contenu });
+        return {
+          statut: r.statut,
+          typeContenu: r.type_contenu,
+          blob: async () => blob,
+          texte: async () => new TextDecoder().decode(octets),
+        };
+      } catch {
+        /* adresse injoignable : on tente la suivante */
+      }
+    }
+    throw new ErreurApi(t("erreur.reseau"), 0, "reseau");
   }
 
+  const url = `${baseActive()}/api/v1${chemin}`;
   let rep: Response;
   try {
     rep = await fetch(url, {
@@ -181,7 +250,7 @@ export function requete(params: Record<string, string | number | boolean | null 
 /** URL complète d'une ressource de l'API, avec le jeton en paramètre (liens, images). */
 export function urlApi(chemin: string, avecJeton = false): string {
   const sep = chemin.includes("?") ? "&" : "?";
-  return `${base}/api/v1${chemin}${avecJeton && jeton ? `${sep}jeton=${jeton}` : ""}`;
+  return `${baseActive()}/api/v1${chemin}${avecJeton && jeton ? `${sep}jeton=${jeton}` : ""}`;
 }
 
 const cacheImages = new Map<string, string>();
@@ -220,6 +289,6 @@ export async function telechargerBlob(chemin: string): Promise<Blob> {
 
 /** URL du WebSocket temps réel. */
 export function urlWebSocket(): string {
-  const origine = base || window.location.origin;
+  const origine = baseActive() || window.location.origin;
   return `${origine.replace(/^http/, "ws")}/api/v1/ws?jeton=${jeton ?? ""}`;
 }

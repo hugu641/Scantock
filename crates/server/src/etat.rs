@@ -99,8 +99,15 @@ pub struct AdresseConnexion {
 /// Informations pour connecter un appareil au serveur.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct InfoConnexion {
-    /// Adresses utilisables sur le réseau local (la première est la recommandée).
+    /// Adresses annoncées (QR, affichage) : publiques si configurées, sinon locales.
+    /// La première est la recommandée.
     pub adresses: Vec<AdresseConnexion>,
+    /// Adresses du réseau local détectées (toujours fournies, même quand une URL
+    /// publique est configurée). L'application les essaie automatiquement : la
+    /// connexion fonctionne ainsi à la maison (adresse locale) comme à distance
+    /// (adresse publique), sans réglage manuel.
+    #[serde(default)]
+    pub adresses_locales: Vec<String>,
     /// Empreinte SHA-256 du certificat HTTPS (hexadécimal), si HTTPS est actif.
     pub empreinte: Option<String>,
     pub port_http: u16,

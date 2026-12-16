@@ -1,6 +1,6 @@
 // Premier lancement de l'application (Tauri) : choix du mode serveur ou client.
 
-import { api, configurerServeur } from "../api";
+import { api, candidatsServeur, configurerServeurs } from "../api";
 import { champ, confirmer, h, icone, occupe, remplacer, toastErreur } from "../dom";
 import { t } from "../i18n";
 import { natif, type ServeurDecouvert } from "../plateforme";
@@ -48,8 +48,12 @@ function choixMode(carte: HTMLElement, surTermine: () => void): void {
   remplacer(carte, h("p", null, t("demarrage.question")), h("div", { class: "choix-modes" }, serveur, client), h("p", { class: "discret petit" }, t("demarrage.modifiable")));
 }
 
-/** Vérifie et enregistre la connexion à un serveur. */
-async function connecter(url: string, empreinte: string | null, surTermine: () => void): Promise<void> {
+/**
+ * Vérifie et enregistre la connexion à un serveur.
+ * `candidats` : autres adresses du même serveur (découverte réseau) à mémoriser
+ * pour la connexion automatique.
+ */
+async function connecter(url: string, empreinte: string | null, surTermine: () => void, candidats: string[] = []): Promise<void> {
   let fp = empreinte;
   if (url.startsWith("https://") && !fp) {
     // Pas d'empreinte (saisie manuelle) : on récupère celle présentée et on la fait confirmer.
@@ -59,10 +63,16 @@ async function connecter(url: string, empreinte: string | null, surTermine: () =
     if (!ok) return;
     fp = sonde.empreinte;
   }
-  configurerServeur(url, fp);
+  // L'adresse choisie d'abord, puis les autres adresses connues du serveur.
+  configurerServeurs([url, ...candidats], url.startsWith("https://") ? fp : null);
   const statut = await api<Statut>("GET", "/statut");
   if (statut.application !== "Scantock") throw new Error(t("demarrage.pas_scantock"));
-  await natif.ecrireConfig({ mode: "client", url, empreinte: url.startsWith("https://") ? fp : null });
+  await natif.ecrireConfig({
+    mode: "client",
+    url,
+    urls: candidatsServeur(),
+    empreinte: url.startsWith("https://") ? fp : null,
+  });
   surTermine();
 }
 
@@ -83,11 +93,18 @@ function modeClient(carte: HTMLElement, surTermine: () => void): void {
     }
   };
 
+  // Toutes les adresses du serveur découvert (toutes ses IP locales), pour la
+  // connexion automatique.
+  const urlsServeur = (s: ServeurDecouvert): string[] =>
+    (s.adresses.length ? s.adresses : [s.hote]).map((ip) =>
+      s.port_https && s.empreinte ? `https://${ip}:${s.port_https}` : `http://${ip}:${s.port_http}`,
+    );
+
   const boutonServeur = (s: ServeurDecouvert) => {
-    const ip = s.adresses[0] ?? s.hote;
-    const url = s.port_https && s.empreinte ? `https://${ip}:${s.port_https}` : `http://${ip}:${s.port_http}`;
+    const urls = urlsServeur(s);
+    const url = urls[0];
     const b = h("button", { class: "ligne-serveur" }, icone("serveur"), h("span", null, h("strong", null, s.nom), h("br"), h("span", { class: "discret petit" }, url)));
-    b.addEventListener("click", () => void occupe(b, () => connecter(url, s.empreinte, surTermine)));
+    b.addEventListener("click", () => void occupe(b, () => connecter(url, s.empreinte, surTermine, urls)));
     return b;
   };
 

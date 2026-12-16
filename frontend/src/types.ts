@@ -115,6 +115,8 @@ export interface AdresseConnexion {
 
 export interface InfoConnexion {
   adresses: AdresseConnexion[];
+  /** Adresses locales détectées (toujours fournies, pour la connexion automatique). */
+  adresses_locales?: string[];
   empreinte: string | null;
   port_http: number;
   port_https: number | null;

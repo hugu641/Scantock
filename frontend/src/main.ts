@@ -2,7 +2,18 @@
 
 import { ouvrirSuggestion } from "./suggestions";
 import "./styles.css";
-import { api, configurerServeur, definirJeton, ErreurApi, quandDeconnecte, urlServeur } from "./api";
+import {
+  api,
+  candidatsServeur,
+  configurerServeur,
+  configurerServeurs,
+  definirJeton,
+  empreinteConfiguree,
+  ErreurApi,
+  quandDeconnecte,
+  quandServeurChange,
+  urlServeur,
+} from "./api";
 import { h, icone, remplacer, toast } from "./dom";
 import {
   bus,
@@ -21,7 +32,7 @@ import { appliquerTheme } from "./theme";
 import { allerA } from "./navigation";
 import { arreterTempsReel, demarrerTempsReel, etatConnexion, type EtatConnexion } from "./temps-reel";
 import { demarrerNotificationsApp } from "./notifications-app";
-import type { Statut, Utilisateur } from "./types";
+import type { InfoConnexion, Statut, Utilisateur } from "./types";
 import { pageConnexion } from "./pages/connexion";
 import { pageDemarrage } from "./pages/demarrage";
 import { pageAccueil } from "./pages/accueil";
@@ -62,6 +73,7 @@ const PAGES: Record<string, { page: Page; titre: string }> = {
 let nettoyagePage: (() => void) | void;
 let contenu: HTMLElement | null = null;
 let detacherClavier: (() => void) | null = null;
+let modeActuel: string | null = null;
 
 /** Analyse le fragment d'URL courant. */
 function routeCourante(): Parametres {
@@ -221,6 +233,8 @@ async function lancerApplication(): Promise<void> {
   await demarrerTempsReel();
   // Notifications natives (rupture de stock) et vérification de mise à jour de l'app.
   demarrerNotificationsApp();
+  // Mémorise toutes les adresses du serveur pour la connexion automatique.
+  void enrichirServeur();
 
   // Scanner USB : un code scanné n'importe où ouvre la page Scanner.
   detacherClavier?.();
@@ -350,15 +364,42 @@ async function preparerServeur(): Promise<boolean> {
     pageDemarrage(racine, () => void demarrer());
     return false;
   }
+  modeActuel = config.mode;
   if (config.mode === "serveur") {
     const info = await natif.demarrerServeur();
     configurerServeur(`http://127.0.0.1:${info.port_http}`);
     definirPrefixeStockage("local");
   } else {
-    configurerServeur(config.url ?? "", config.empreinte);
-    definirPrefixeStockage(config.url ?? "client");
+    // Mode client : toutes les adresses connues (locale, publique…). L'appli
+    // essaie chacune et garde celle qui répond, et persiste ce choix.
+    const urls = config.urls && config.urls.length ? config.urls : config.url ? [config.url] : [];
+    configurerServeurs(urls, config.empreinte);
+    // Préfixe de stockage STABLE par serveur (empreinte du certificat), pour que
+    // la session reste valable quelle que soit l'adresse utilisée (maison/distance).
+    definirPrefixeStockage(config.empreinte ?? config.url ?? "client");
+    quandServeurChange((liste) => {
+      void natif.ecrireConfig({ mode: "client", url: liste[0] ?? null, urls: liste, empreinte: empreinteConfiguree() });
+    });
   }
   return true;
+}
+
+/**
+ * Après connexion, demande au serveur toutes ses adresses (locales + publiques)
+ * et les mémorise comme candidates : la prochaine ouverture se connectera
+ * automatiquement, à la maison comme à distance.
+ */
+async function enrichirServeur(): Promise<void> {
+  if (!estTauri || modeActuel !== "client") return;
+  try {
+    const info = await api<InfoConnexion>("GET", "/connexion-info");
+    const connues = [urlServeur(), ...candidatsServeur(), ...info.adresses.map((a) => a.url), ...(info.adresses_locales ?? [])];
+    configurerServeurs(connues, empreinteConfiguree());
+    const liste = candidatsServeur();
+    await natif.ecrireConfig({ mode: "client", url: liste[0] ?? null, urls: liste, empreinte: empreinteConfiguree() });
+  } catch {
+    /* enrichissement best-effort : sans effet si le serveur ne répond pas */
+  }
 }
 
 /** Démarrage de l'interface. */
