@@ -215,14 +215,38 @@ struct ProgresMiseAJour {
 /// Seules les pièces jointes des releases publiées du dépôt Scantock sont acceptées.
 const PREFIXE_RELEASES: &str = "https://github.com/hugu641/Scantock/releases/download/";
 
-/// Télécharge l'installateur de la dernière version puis le lance (Windows) :
-/// la mise à jour se fait sans passer par le navigateur ni par une page GitHub.
+/// Chemin de l'AppImage en cours d'exécution (Linux), seule forme remplaçable sans droits root.
+fn chemin_appimage() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+}
+
+/// Vrai si l'application peut se mettre à jour toute seule (Windows, ou Linux en AppImage).
+#[tauri::command]
+fn mise_a_jour_auto_possible() -> bool {
+    cfg!(windows) || chemin_appimage().is_some()
+}
+
+/// Télécharge la dernière version puis l'installe (Windows : installateur ; Linux : l'AppImage
+/// est remplacée sur place puis relancée) : sans navigateur ni page GitHub.
 #[tauri::command]
 async fn installer_mise_a_jour(app: AppHandle, url: String) -> Resultat<()> {
-    if !url.starts_with(PREFIXE_RELEASES) || !url.ends_with("-setup.exe") || url.contains("..") {
+    let linux = url.ends_with(".AppImage");
+    if !url.starts_with(PREFIXE_RELEASES)
+        || !(linux || url.ends_with("-setup.exe"))
+        || url.contains("..")
+    {
         return Err("Adresse de mise à jour non autorisée".into());
     }
-    if !cfg!(windows) {
+    let appimage = chemin_appimage();
+    if linux && appimage.is_none() {
+        return Err("Mise à jour automatique possible seulement avec l'AppImage".into());
+    }
+    if !linux && !cfg!(windows) {
         return Err("Installation automatique disponible seulement sous Windows".into());
     }
     let emettre = |etat: &'static str, pourcentage: u32, message: String| {
@@ -249,7 +273,12 @@ async fn installer_mise_a_jour(app: AppHandle, url: String) -> Resultat<()> {
         let dossier = std::env::temp_dir().join("scantock-mise-a-jour");
         let _ = std::fs::remove_dir_all(&dossier);
         std::fs::create_dir_all(&dossier)?;
-        let chemin = dossier.join("scantock-setup.exe");
+        // Linux : le nouveau fichier est écrit à côté de l'ancien (même disque) pour pouvoir
+        // le renommer par-dessus en une seule opération.
+        let chemin = match &appimage {
+            Some(a) => a.with_extension("AppImage.nouveau"),
+            None => dossier.join("scantock-setup.exe"),
+        };
         let mut fichier = std::fs::File::create(&chemin)?;
         let (mut recu, mut dernier) = (0u64, 101u32);
         while let Some(morceau) = reponse.chunk().await? {
@@ -272,6 +301,21 @@ async fn installer_mise_a_jour(app: AppHandle, url: String) -> Resultat<()> {
     match resultat {
         Ok(chemin) => {
             emettre("installation", 100, String::new());
+            if let Some(actuelle) = appimage {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&chemin, std::fs::Permissions::from_mode(0o755))
+                        .map_err(texte_erreur)?;
+                }
+                std::fs::rename(&chemin, &actuelle).map_err(texte_erreur)?;
+                std::process::Command::new(&actuelle)
+                    .spawn()
+                    .map_err(texte_erreur)?;
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                app.exit(0);
+                return Ok(());
+            }
             // /P : installation avec simple barre de progression ; /R : relance Scantock ensuite.
             std::process::Command::new(&chemin)
                 .args(["/P", "/R"])
@@ -636,6 +680,7 @@ pub fn run() {
             decouvrir_serveurs,
             requete_native,
             installer_mise_a_jour,
+            mise_a_jour_auto_possible,
             ouvrir_principale,
             afficher_alerte,
             maj_pastille,

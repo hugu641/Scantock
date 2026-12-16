@@ -18,6 +18,7 @@ interface DerniereRelease {
   date: string;
   apk: string | null;
   installeur_windows: string | null;
+  appimage_linux?: string | null;
 }
 
 /** Les notifications de rupture sont actives par défaut (désactivables dans les réglages). */
@@ -167,8 +168,10 @@ async function verifierMajApp(): Promise<void> {
   // - Android : pont natif ScantockMaj (télécharge l'APK puis ouvre l'installation) ;
   // - Windows (application) : l'installateur est téléchargé puis lancé.
   const pontNatif = (window as unknown as { ScantockMaj?: { installer(url: string): void } }).ScantockMaj;
-  const surWindows = estTauri && !estAndroid && /windows/i.test(navigator.userAgent);
-  const lienDirect = estAndroid ? r.apk : surWindows ? r.installeur_windows : null;
+  // PC : Windows (installateur) ou Linux en AppImage (remplacée sur place).
+  const estWindows = /windows/i.test(navigator.userAgent);
+  const surWindows = estTauri && !estAndroid && (await natif.majAutoPossible().catch(() => false));
+  const lienDirect = estAndroid ? r.apk : surWindows ? (estWindows ? r.installeur_windows : (r.appimage_linux ?? null)) : null;
   const installerDansApp = !!lienDirect && (estAndroid ? !!pontNatif : surWindows);
   const etatMaj = h("div", { class: "maj-etat discret petit" });
   const barre = h("div", { class: "maj-barre", hidden: true }, h("div", { class: "maj-barre-remplie" }));

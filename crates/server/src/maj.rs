@@ -127,6 +127,8 @@ pub struct DerniereRelease {
     pub apk: Option<String>,
     /// Lien direct de l'installeur Windows (.exe), s'il est présent.
     pub installeur_windows: Option<String>,
+    /// Lien direct de l'AppImage Linux (x86_64), s'il est présent.
+    pub appimage_linux: Option<String>,
 }
 
 static CACHE_RELEASE: Mutex<Option<(Instant, DerniereRelease)>> = Mutex::new(None);
@@ -170,7 +172,7 @@ pub async fn derniere_release() -> Result<DerniereRelease, String> {
     if tag.is_empty() {
         return Err("Aucune release publiée".into());
     }
-    let (mut apk, mut installeur_windows) = (None, None);
+    let (mut apk, mut installeur_windows, mut appimage_linux) = (None, None, None);
     if let Some(assets) = v["assets"].as_array() {
         for a in assets {
             let nom = a["name"].as_str().unwrap_or("");
@@ -182,6 +184,8 @@ pub async fn derniere_release() -> Result<DerniereRelease, String> {
                 apk = Some(lien);
             } else if installeur_windows.is_none() && nom.ends_with("-setup.exe") {
                 installeur_windows = Some(lien);
+            } else if appimage_linux.is_none() && nom.ends_with(".AppImage") {
+                appimage_linux = Some(lien);
             }
         }
     }
@@ -198,6 +202,7 @@ pub async fn derniere_release() -> Result<DerniereRelease, String> {
         tag,
         apk,
         installeur_windows,
+        appimage_linux,
     };
     if let Ok(mut c) = CACHE_RELEASE.lock() {
         *c = Some((Instant::now(), r.clone()));
