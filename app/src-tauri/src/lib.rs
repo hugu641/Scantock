@@ -471,12 +471,15 @@ fn montrer_principale(app: &tauri::AppHandle, route: Option<&str>) {
 }
 
 #[tauri::command]
-fn ouvrir_principale(app: tauri::AppHandle, route: Option<String>) {
+async fn ouvrir_principale(app: tauri::AppHandle, route: Option<String>) {
     #[cfg(desktop)]
     montrer_principale(&app, route.as_deref());
     #[cfg(not(desktop))]
     let _ = (app, route);
 }
+
+// NB : les commandes qui créent ou détruisent une fenêtre sont `async`. Sous Windows, une
+// commande synchrone qui crée une fenêtre bloque le fil principal (l'application se fige).
 
 /// Crée (ou remplace) une petite fenêtre sans bordure, toujours au premier plan, dans le
 /// coin bas-droit de l'écran. Ce n'est pas une notification Windows : le mode
@@ -538,7 +541,11 @@ fn encoder(texte: &str) -> String {
 
 /// Alerte « maison » : disparaît après 10 s, ou au clic (qui ouvre l'application).
 #[tauri::command]
-fn afficher_alerte(app: tauri::AppHandle, titre: String, corps: String) -> Result<(), String> {
+async fn afficher_alerte(
+    app: tauri::AppHandle,
+    titre: String,
+    corps: String,
+) -> Result<(), String> {
     #[cfg(desktop)]
     {
         let page = format!("alerte.html?t={}&c={}", encoder(&titre), encoder(&corps));
@@ -553,7 +560,7 @@ fn afficher_alerte(app: tauri::AppHandle, titre: String, corps: String) -> Resul
 
 /// Petit carré « alerte » en bas de l'écran tant qu'il manque du stock ; 0 le retire.
 #[tauri::command]
-fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> {
+async fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> {
     #[cfg(desktop)]
     {
         use tauri::Manager;
@@ -580,7 +587,7 @@ fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn fermer_fenetre(app: tauri::AppHandle, etiquette: String) {
+async fn fermer_fenetre(app: tauri::AppHandle, etiquette: String) {
     use tauri::Manager;
     if let Some(f) = app.get_webview_window(&etiquette) {
         let _ = f.destroy();
