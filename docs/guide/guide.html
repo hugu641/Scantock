@@ -74,7 +74,10 @@
     <li><a href="#historique">L'historique</a></li>
     <li><a href="#etiquettes">Les étiquettes</a></li>
     <li><a href="#alertes">Les alertes de stock bas</a></li>
-    <li><a href="#utilisateurs">Utilisateurs et rôles</a></li>
+    <li><a href="#manque">Ce qui manque et les prévisions</a></li>
+    <li><a href="#ia">L'assistant IA (facultatif)</a></li>
+    <li><a href="#utilisateurs">Utilisateurs, rôles et accès par emplacement</a></li>
+    <li><a href="#application">L'application PC et les notifications</a></li>
     <li><a href="#sauvegardes">Sauvegardes et mises à jour</a></li>
     <li><a href="#depannage">Dépannage</a></li>
   </ol>
@@ -141,6 +144,7 @@
   <h3>Trouver un article</h3>
   <p>Tapez un nom ou un code dans la recherche — ou scannez directement le code-barres avec la douchette. Les filtres trient par <strong>catégorie</strong>, <strong>emplacement</strong> ou <strong>stock bas uniquement</strong>. Cliquez sur un article pour ouvrir sa fiche : stock, historique de l'article, et boutons d'entrée, de sortie, d'inventaire et de déplacement vers un autre emplacement.</p>
   <h3>Créer un article</h3>
+  <div class="astuce"><strong>Fiche pré-remplie</strong>Quand vous scannez un code-barres inconnu, Scantock cherche l'article dans des bases ouvertes sur Internet (Open Food Facts, Open Products Facts, UPCitemdb) et <strong>pré-remplit le nom et la description</strong>. Vérifiez et corrigez avant d'enregistrer. Seul le code-barres est envoyé. Pour le matériel professionnel, la base est parfois incomplète : le formulaire reste alors vide. L'administrateur peut désactiver cette recherche.</div>
   <div class="deux">
     <ol class="etapes">
       <li><span class="chemin">Stock › Nouveau produit</span> (ou scannez un code inconnu : Scantock propose de le créer).</li>
@@ -165,6 +169,7 @@
     <tr><td><strong>Compter</strong></td><td>Compte les articles scannés ; à la fin, <span class="bouton">Valider l'inventaire</span> remplace le stock par le compte.</td><td>Inventaire d'un rayon.</td></tr>
   </table>
   <p>Un <strong>bip</strong> confirme chaque lecture (un bip grave signale un problème : article inconnu, stock insuffisant…). La liste en dessous récapitule les scans et permet de corriger une quantité.</p>
+  <div class="astuce"><strong>Caméra : cadre de visée</strong>Avec la caméra, placez le code dans le <strong>cadre</strong> : une barre de progression se remplit (environ une demi-seconde) puis le code est validé. Si <strong>plusieurs codes</strong> sont dans le cadre, rien n'est lu et un message vous demande de n'en viser qu'un : pratique devant une planche d'étiquettes serrées.</div>
   <div class="astuce"><strong>Douchette USB</strong>Pas besoin d'être sur la page Scanner : un code scanné n'importe où dans Scantock ouvre directement l'article.</div>
 </section>
 
@@ -265,8 +270,29 @@
   </div>
 </section>
 
+<section id="manque">
+  <h2>12. Ce qui manque et les prévisions</h2>
+  <figure><img src="images/manque.jpg" alt=""><figcaption>La page « En manque » : ruptures, stock bas et prévisions</figcaption></figure>
+  <p>L'onglet <span class="chemin">En manque</span> affiche <strong>uniquement les articles en alerte</strong> : en rupture ou sous leur seuil minimum, avec ce qu'il manque pour revenir au seuil. Filtrez par catégorie ou emplacement, puis <span class="bouton">Copier la liste</span> pour la coller dans un message de commande. La liste se met à jour en direct.</p>
+  <h3>Prévisions de consommation</h3>
+  <p>Sous la liste, Scantock regarde vos <strong>sorties des 30 derniers jours</strong> et estime, article par article, <strong>combien de jours il vous reste</strong> et la quantité à racheter pour environ un mois. Les articles à surveiller de près sont classés par urgence.</p>
+  <div class="astuce"><strong>Une estimation</strong>Les prévisions sont calculées sur votre historique : plus vous enregistrez vos sorties, plus elles sont fiables. Un article récent ou rarement utilisé reste peu prévisible.</div>
+</section>
+
+<section id="ia">
+  <h2>13. L'assistant IA (facultatif)</h2>
+  <figure class="petite"><img src="images/ia.jpg" alt=""><figcaption>Réglages › Assistant IA</figcaption></figure>
+  <p>Si vous le souhaitez, une IA peut lire vos statistiques de sorties et vous conseiller : « tu en sors beaucoup et il n'en reste que peu, pense à en racheter ». Elle utilise <strong>votre propre clé</strong>, gratuite chez plusieurs fournisseurs.</p>
+  <ol class="etapes">
+    <li>Créez une clé gratuite, par exemple chez <strong>Google Gemini</strong> (aistudio.google.com/apikey) ou <strong>Groq</strong> (console.groq.com/keys).</li>
+    <li>Administrateur : <span class="chemin">Réglages › Assistant IA</span>, cliquez sur le fournisseur choisi (l'adresse et le modèle se remplissent), collez la clé, puis <span class="bouton">Enregistrer</span> et <span class="bouton">Tester l'IA</span>.</li>
+    <li>Dans <span class="chemin">En manque</span>, cliquez sur <span class="bouton">Demander conseil à l'IA</span>.</li>
+  </ol>
+  <div class="attention"><strong>Confidentialité</strong>Seules des statistiques sont envoyées au fournisseur d'IA (nom de l'article, stock, seuil, consommation par jour) : jamais les noms des utilisateurs ni vos réglages. Tant que rien n'est configuré, aucune donnée ne part. Les offres gratuites et les noms de modèles évoluent : si le test échoue, changez le champ « Modèle ».</div>
+</section>
+
 <section id="utilisateurs">
-  <h2>12. Utilisateurs et rôles</h2>
+  <h2>14. Utilisateurs, rôles et accès par emplacement</h2>
   <figure class="petite"><img src="images/utilisateurs.jpg" alt=""><figcaption>Un compte par personne : chacun signe ses mouvements</figcaption></figure>
   <table>
     <tr><th>Rôle</th><th>Peut…</th></tr>
@@ -275,17 +301,37 @@
     <tr><td><strong>Lecture seule</strong></td><td>Consulter le stock et l'historique (ex. : comptabilité).</td></tr>
   </table>
   <p><span class="chemin">Utilisateurs › Nouvel utilisateur</span> : nom, code PIN et rôle. <strong>PIN oublié ?</strong> L'administrateur le remplace avec le crayon ✎ (laisser vide pour ne pas le changer). Après 5 codes faux, le compte est bloqué une minute.</p>
+  <h3>Limiter un compte à certains emplacements</h3>
+  <p>Dans la fiche d'un utilisateur, cochez <strong>« Limiter à certains emplacements »</strong> puis choisissez lesquels. Exemple : Alice ne voit que les emplacements A et B, Bruno seulement C. Un compte limité ne voit ni les autres articles, ni leur historique, ni les alertes qui les concernent, et ne peut pas exporter tout le stock. L'administrateur voit toujours tout. Un compte limité sans aucun emplacement choisi ne voit rien.</p>
   <div class="astuce"><strong>Nouveaux comptes</strong>Chaque nouveau compte a droit à la visite guidée lors de sa première connexion.</div>
 </section>
 
+<section id="application">
+  <h2>15. L'application PC et les notifications</h2>
+  <h3>Application Scantock sur PC (Windows, Linux)</h3>
+  <ul>
+    <li><strong>En arrière-plan</strong> : fermer la fenêtre ne ferme pas Scantock. Il reste actif avec une icône près de l'horloge (clic gauche pour rouvrir ; clic droit › Quitter pour l'arrêter vraiment).</li>
+    <li><strong>Démarrage avec Windows</strong> : activé à la première utilisation, désactivable dans <span class="chemin">Réglages › Application</span>.</li>
+    <li><strong>Alerte à l'écran</strong> : en cas de rupture ou de stock bas, une petite fenêtre apparaît en bas à droite, <strong>dessinée par Scantock</strong> (le mode « Ne pas déranger » de Windows ne la masque pas). Elle disparaît après 10 secondes ou au clic, qui ouvre la page En manque.</li>
+    <li><strong>Pastille d'alerte</strong> : tant qu'il manque quelque chose, un petit carré orange avec le nombre d'articles reste affiché dans un coin de l'écran. Un clic ouvre la liste.</li>
+  </ul>
+  <h3>Notifications sur navigateur et téléphone</h3>
+  <p>Dans le navigateur (Chrome, Edge…), Scantock peut proposer d'<strong>activer les notifications</strong> : vous recevez les alertes de stock même quand la page est fermée. Une fois Scantock <strong>ajouté à l'écran d'accueil</strong> du téléphone, il se comporte comme une application. Activation et test : <span class="chemin">Réglages › Notifications</span>.</p>
+  <div class="attention"><strong>HTTPS obligatoire</strong>Les notifications du navigateur exigent une adresse en <strong>https</strong> avec un certificat reconnu (un nom de domaine, par exemple). Avec le certificat local du serveur, le navigateur les refuse : utilisez alors l'application Scantock ou les alertes ntfy / e-mail.</div>
+</section>
+
 <section id="sauvegardes">
-  <h2>13. Sauvegardes et mises à jour</h2>
-  <h3>Sauvegarder</h3>
+  <h2>16. Sauvegardes et mises à jour</h2>
+  <h3>Sauvegardes automatiques</h3>
+  <figure class="petite"><img src="images/sauvegardes.jpg" alt=""><figcaption>Réglages › Sauvegarde : copies automatiques et restauration</figcaption></figure>
+  <p>Scantock fait <strong>une copie de la base chaque jour du lundi au vendredi</strong> (dossier <code>data/sauvegardes</code> du serveur). Les copies de plus de <strong>2 semaines</strong> sont supprimées automatiquement : le lundi de la nouvelle semaine remplace celui d'il y a deux semaines. Si quelqu'un supprime des articles par erreur, ouvrez <span class="chemin">Réglages › Sauvegarde</span> et cliquez sur <span class="bouton">Restaurer</span> à côté du jour voulu. L'état juste avant la restauration est gardé dans <code>avant-restauration.db</code>.</p>
+  <h3>Sauvegarder à la main</h3>
   <p><span class="chemin">Réglages › Sauvegarde › Télécharger une sauvegarde</span> enregistre une copie complète de la base (articles, historique, utilisateurs, réglages). Les photos des articles n'y sont pas : elles se trouvent dans le dossier <code>data/photos</code> du serveur. Faites-le régulièrement et rangez le fichier sur une clé USB ou un autre ordinateur.</p>
   <p><span class="bouton">Restaurer</span> remplace <strong>toutes</strong> les données actuelles par celles d'une sauvegarde ; tous les appareils doivent ensuite se reconnecter.</p>
   <h3>Mettre à jour</h3>
   <ul>
-    <li><strong>Automatique</strong> : si la mise à jour automatique est activée, le serveur vérifie GitHub toutes les 10 minutes et installe seul chaque nouvelle version. Une copie du dossier des données est faite avant chaque mise à jour (les 5 dernières sont gardées dans le dossier <code>sauvegardes</code>).</li>
+    <li><strong>Dans l'application</strong> : quand une nouvelle version sort, une fenêtre le signale. Sur <strong>Android</strong>, <strong>Windows</strong> et <strong>Linux (AppImage)</strong>, un bouton télécharge et installe la mise à jour, sans passer par GitHub ; le fichier téléchargé est supprimé ensuite. Sur Android, autorisez une fois « Installer des applications inconnues » pour Scantock. Avec le paquet <code>.deb</code>, la page de téléchargement s'ouvre.</li>
+    <li><strong>Serveur, automatique</strong> : si la mise à jour automatique est activée, le serveur vérifie GitHub toutes les 10 minutes et installe seul chaque nouvelle version. Une copie du dossier des données est faite avant chaque mise à jour (les 5 dernières sont gardées dans le dossier <code>sauvegardes</code>).</li>
     <li><strong>À la demande</strong> : <span class="chemin">Réglages › Mises à jour › Vérifier les mises à jour</span> (administrateur).</li>
     <li><strong>Windows</strong> : double-cliquez sur <code>mettre-a-jour.bat</code> dans le dossier de Scantock.</li>
     <li><strong>Linux</strong> : <code>sudo /opt/scantock/scripts/linux/mise-a-jour.sh --forcer</code></li>
@@ -294,7 +340,7 @@
 </section>
 
 <section id="depannage">
-  <h2>14. Dépannage</h2>
+  <h2>17. Dépannage</h2>
   <table>
     <tr><th style="width:38%">Problème</th><th>Solution</th></tr>
     <tr><td>« Connexion refusée » / « Ce site ne permet pas de se connecter »</td><td>Vérifiez le <strong>port</strong> dans l'adresse (<code>https://IP:8443</code> ou <code>http://IP:8080</code>). Vérifiez que le serveur est allumé ; sous Docker : <code>docker compose ps</code> dans le dossier de Scantock, puis <code>docker compose up -d</code> s'il est arrêté.</td></tr>

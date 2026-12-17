@@ -74,6 +74,8 @@ async function donneesDemo() {
     [j2, "3760123450042", "sortie", 2, ""],
     [j2, "3760123450028", "sortie", 4, "Salle de bain"],
     [jeton, "3760123450035", "entree", 5, ""],
+    [j2, "3760123450042", "sortie", 8, "Chantier Leroy"],
+    [j2, "3760123450097", "sortie", 6, "Enduit façade"],
   ];
   for (const [j, code, type, quantite, note] of mouvements) {
     await appel("POST", `/produits/${ids[code]}/mouvements`, j, { type, quantite, note });
@@ -144,6 +146,12 @@ async function captures(jeton) {
   await capturer(page, "alertes", "section:has(.liste-postes) ~ section, section:has-text('Alertes')");
   await aller(page, "utilisateurs");
   await capturer(page, "utilisateurs");
+  await aller(page, "manque", ".manque-resume .manque-chiffre");
+  await page.waitForSelector(".prevision");
+  await capturer(page, "manque", ".page");
+  await aller(page, "reglages", ".sauvegardes-auto .ligne");
+  await capturer(page, "sauvegardes", "section.carte:has(.sauvegardes-auto)");
+  await capturer(page, "ia", "section.carte:has-text('Assistant IA')");
 
   // Assistant d'import sur un petit classeur CSV « en vrac ».
   await aller(page, "import", ".zone-depot");
