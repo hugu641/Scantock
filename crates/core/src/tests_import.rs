@@ -258,3 +258,103 @@ async fn import_complet_remplacer_puis_ajouter() {
         2
     );
 }
+
+/// Fabrique un document Word (.docx) minimal contenant un titre et un tableau.
+fn docx(lignes: &[&[&str]]) -> Vec<u8> {
+    use std::io::Write;
+    let mut corps = String::from(
+        "<w:document xmlns:w=\"x\"><w:body><w:p><w:r><w:t>Bon de livraison n° 42</w:t></w:r></w:p><w:tbl>",
+    );
+    for l in lignes {
+        corps.push_str("<w:tr>");
+        for c in *l {
+            corps.push_str(&format!(
+                "<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>"
+            ));
+        }
+        corps.push_str("</w:tr>");
+    }
+    corps.push_str("</w:tbl></w:body></w:document>");
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("[Content_Types].xml", options).unwrap();
+    zip.write_all(b"<Types/>").unwrap();
+    zip.start_file("word/document.xml", options).unwrap();
+    zip.write_all(corps.as_bytes()).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn tableau_d_un_document_word() {
+    let octets = docx(&[
+        &["Référence", "Désignation", "Qté livrée"],
+        &["3245678901238", "Disjoncteur 16A", "10"],
+        &["3245678901245", "Interrupteur va-et-vient", "25"],
+    ]);
+    let feuilles = lire_classeur(&octets, "bon.docx").expect("lecture");
+    assert_eq!(feuilles.len(), 1);
+    let a = analyser(&feuilles[0], None);
+    assert_eq!(a.ligne_titres, Some(1));
+    assert_eq!(role(&a, "Désignation"), Role::Nom);
+    assert_eq!(role(&a, "Qté livrée"), Role::Quantite);
+    let roles: Vec<Role> = a.colonnes.iter().map(|c| c.role).collect();
+    let e = extraire(&feuilles[0], a.ligne_titres, &roles);
+    assert_eq!(e.lignes.len(), 2);
+    assert_eq!(e.lignes[1].nom, "Interrupteur va-et-vient");
+    assert_eq!(e.lignes[1].quantite, Some(25.0));
+}
+
+#[test]
+fn feuille_aux_titres_de_l_ia() {
+    // Colonnes produites par la lecture IA (voir le serveur).
+    let f = Feuille {
+        nom: "IA".into(),
+        lignes: vec![
+            [
+                "Code",
+                "Désignation",
+                "Quantité",
+                "Unité",
+                "Catégorie",
+                "Emplacement",
+                "Prix d'achat",
+            ]
+            .map(String::from)
+            .to_vec(),
+            [
+                "",
+                "Gaine ICTA 20 mm",
+                "3",
+                "rouleau",
+                "Électricité",
+                "",
+                "24.5",
+            ]
+            .map(String::from)
+            .to_vec(),
+            [
+                "4012345678901",
+                "Cheville 8 mm",
+                "100",
+                "pièce",
+                "Visserie",
+                "A2",
+                "",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ],
+    };
+    let a = analyser(&f, None);
+    for (titre, attendu) in [
+        ("Code", Role::Code),
+        ("Désignation", Role::Nom),
+        ("Quantité", Role::Quantite),
+        ("Unité", Role::Unite),
+        ("Catégorie", Role::Categorie),
+        ("Emplacement", Role::Emplacement),
+        ("Prix d'achat", Role::PrixAchat),
+    ] {
+        assert_eq!(role(&a, titre), attendu, "{titre}");
+    }
+}

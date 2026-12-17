@@ -199,6 +199,7 @@ pub fn routes() -> Router<Etat> {
         .route("/previsions", get(previsions))
         .route("/recherche-code/{code}", get(recherche_code))
         .route("/ia/conseils", post(conseils_ia))
+        .route("/ia/fiche", post(crate::fiche::fiche))
         .route(
             "/mise-a-jour",
             get(etat_mise_a_jour).post(demander_mise_a_jour),
@@ -211,6 +212,11 @@ pub fn routes() -> Router<Etat> {
         .route("/import/fichier", post(crate::import_assistant::fichier))
         .route("/import/lien", post(crate::import_assistant::lien))
         .route("/import/analyser", post(crate::import_assistant::analyser))
+        .route("/import/ia", post(crate::import_assistant::lire_ia))
+        .route(
+            "/import/categories",
+            post(crate::import_assistant::categories_ia),
+        )
         .route(
             "/import/appliquer",
             post(crate::import_assistant::appliquer),
@@ -775,7 +781,12 @@ async fn supprimer_utilisateur(
 // ----------------------------------------------------------------- Réglages
 
 /// Clés secrètes : jamais renvoyées en clair.
-const CLES_SECRETES: &[&str] = &["smtp_mot_de_passe", "alerte_ntfy_jeton", "ia_cle"];
+const CLES_SECRETES: &[&str] = &[
+    "smtp_mot_de_passe",
+    "alerte_ntfy_jeton",
+    "ia_cle",
+    "web_cle",
+];
 
 /// Réglages visibles par un utilisateur : la configuration des alertes est réservée
 /// aux administrateurs, et les secrets sont masqués.

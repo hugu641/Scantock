@@ -1,14 +1,26 @@
-// Assistant d'import : Excel, LibreOffice, CSV ou Google Sheets.
+// Assistant d'import : Excel, LibreOffice, CSV, Google Sheets, mais aussi Word, PDF,
+// texte et photos (lus par l'IA si elle est configurée).
 // Le serveur analyse le fichier et propose le rôle de chaque colonne ; l'utilisateur
-// vérifie l'aperçu, corrige si besoin, puis importe.
+// vérifie l'aperçu, corrige si besoin (ou demande à l'IA de relire, de ranger par
+// catégorie), puis importe.
 
 import { api, apiFichier } from "../api";
-import { champ, confirmer, h, icone, liste, occupe, remplacer } from "../dom";
-import { peut, suiviPrix } from "../etat";
+import { champ, confirmer, h, icone, liste, occupe, remplacer, toast } from "../dom";
+import { etat, peut, suiviPrix } from "../etat";
 import { nombre, t } from "../i18n";
 import type { Parametres } from "../main";
 import { allerA } from "../navigation";
 import type { RapportImport } from "../types";
+import { reduireImage } from "./produit";
+
+/** Nom de la feuille produite par l'IA (voir le serveur). */
+const FEUILLE_IA = "✨ Lu par l'IA";
+
+/** L'administrateur a configuré l'assistant IA. */
+const iaActive = () => !!(etat.reglages.ia_url && etat.reglages.ia_modele);
+
+/** Fichier que l'IA lira (document mis en page ou photo). */
+const estDocument = (f: File) => /\.(pdf|docx?|odt|jpe?g|png|webp|heic)$/i.test(f.name) || f.type.startsWith("image/");
 
 type Role =
   | "code"
@@ -78,6 +90,9 @@ interface Proposition {
   nb_nouveaux: number;
   nb_existants: number;
   debut_feuille: string[][];
+  note_ia?: string | null;
+  document?: boolean;
+  classes?: number;
 }
 
 export function pageImport(conteneur: HTMLElement, _p: Parametres): void {
@@ -90,7 +105,7 @@ export function pageImport(conteneur: HTMLElement, _p: Parametres): void {
 
   // ---------------------------------------------------------- Étape 1 : source
   const choisirSource = () => {
-    const entree = h("input", { type: "file", accept: ".xlsx,.xlsm,.xls,.xlsb,.ods,.csv,.tsv,.txt", hidden: true });
+    const entree = h("input", { type: "file", accept: ".xlsx,.xlsm,.xls,.xlsb,.ods,.csv,.tsv,.txt,.pdf,.docx,.doc,.odt,.jpg,.jpeg,.png,.webp,image/*", hidden: true });
     const zone = h(
       "button",
       { class: "zone-depot", type: "button", on: { click: () => entree.click() } },
@@ -100,9 +115,13 @@ export function pageImport(conteneur: HTMLElement, _p: Parametres): void {
     );
     const envoyer = (f: File) =>
       void occupe(null, async () => {
-        remplacer(page, entetePage(), h("div", { class: "carte" }, h("p", { class: "centre" }, h("span", { class: "spinner" }), t("import.analyse_en_cours"))));
+        const parIa = estDocument(f) && iaActive();
+        remplacer(page, entetePage(), h("div", { class: "carte" }, h("p", { class: "centre" }, h("span", { class: "spinner" }), t(parIa ? "import.lecture_ia_en_cours" : "import.analyse_en_cours"))));
         try {
-          afficher(await apiFichier<Proposition>("POST", `/import/fichier?nom=${encodeURIComponent(f.name)}`, f, "application/octet-stream"));
+          // Photo : réduite (mais assez grande pour rester lisible par l'IA).
+          const contenu: Blob = f.type.startsWith("image/") ? await reduireImage(f, 2200, 0.9) : f;
+          const nom = f.type.startsWith("image/") ? f.name.replace(/\.\w+$/, "") + ".jpg" : f.name;
+          afficher(await apiFichier<Proposition>("POST", `/import/fichier?nom=${encodeURIComponent(nom)}`, contenu, "application/octet-stream"));
         } catch (e) {
           choisirSource();
           throw e;
@@ -307,6 +326,37 @@ export function pageImport(conteneur: HTMLElement, _p: Parametres): void {
       ),
     );
 
+    // Coups de pouce de l'IA : relire le fichier, ranger par catégorie.
+    const luParIa = p.feuilles[p.feuille]?.nom === FEUILLE_IA;
+    const lireIa = h("button", { class: "btn", type: "button", title: t("import.bouton_lire_ia_aide") }, t("import.bouton_lire_ia"));
+    lireIa.addEventListener("click", () =>
+      void occupe(lireIa, async () => {
+        afficher(await api<Proposition>("POST", "/import/ia", { jeton: p.jeton, feuille: p.feuille }));
+      }),
+    );
+    const categoriesIa = h("button", { class: "btn", type: "button", title: t("import.bouton_categories_ia_aide") }, t("import.bouton_categories_ia"));
+    categoriesIa.addEventListener("click", () =>
+      void occupe(categoriesIa, async () => {
+        const r = await api<Proposition>("POST", "/import/categories", {
+          jeton: p.jeton,
+          feuille: p.feuille,
+          ligne_titres: ligneTitres,
+          roles: a.colonnes.map((c) => c.role),
+        });
+        roles = r.analyse.colonnes.map((c) => c.role);
+        afficher(r, false);
+        toast(t("import.categories_ia_ok", { n: r.classes ?? 0 }), "succes", 6000);
+      }),
+    );
+    const actionsIa = iaActive()
+      ? h(
+          "div",
+          { class: "actions gauche actions-ia" },
+          luParIa ? null : lireIa,
+          a.colonnes.some((c) => c.role === "nom") ? categoriesIa : null,
+        )
+      : null;
+
     const importer = h(
       "button",
       { class: "btn btn-primaire btn-large", disabled: a.nb_articles === 0 },
@@ -343,8 +393,12 @@ export function pageImport(conteneur: HTMLElement, _p: Parametres): void {
           t("import.nouveaux_existants", { nouveaux: p.nb_nouveaux, existants: p.nb_existants }),
           a.lignes_ignorees ? h("span", { class: "discret" }, ` · ${t("import.lignes_ignorees", { n: a.lignes_ignorees })}`) : null,
         ),
+        luParIa ? h("p", { class: "note-ia" }, t("import.lu_par_ia")) : null,
+        p.note_ia ? h("p", { class: "avertissement" }, t("import.note_ia", { erreur: p.note_ia })) : null,
+        p.document && !iaActive() ? h("p", { class: "note-ia" }, t("import.astuce_ia")) : null,
         a.avertissements.length ? h("ul", { class: "avertissement" }, a.avertissements.map((x) => h("li", null, x))) : null,
         h("div", { class: "grille-2" }, choixFeuille ? champ(t("import.feuille"), choixFeuille) : null, champ(t("import.ligne_titres"), choixTitres)),
+        actionsIa,
       ),
       h("section", { class: "carte" }, h("h2", null, t("import.colonnes")), h("p", { class: "discret petit" }, t("import.colonnes_aide")), colonnes),
       h(

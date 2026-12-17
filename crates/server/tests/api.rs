@@ -1169,3 +1169,136 @@ async fn qr_par_categorie_liste_les_articles() {
     assert_eq!(s, StatusCode::OK);
     assert!(v.as_array().unwrap().iter().any(|c| c["nom"] == "Jaune"));
 }
+
+/// Faux service d'IA compatible OpenAI : répond selon la tâche demandée.
+async fn fausse_ia() -> u16 {
+    let ia = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|axum::Json(v): axum::Json<Value>| async move {
+            let consignes = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
+            let contenu = if consignes.contains("Extrais CHAQUE article") {
+                json!({"articles": [
+                    {"code": "", "nom": "Gaine ICTA 20 mm", "quantite": 3, "unite": "pièce", "categorie": "electricite", "emplacement": "", "prix": null},
+                    {"code": "4012345678901", "nom": "Cheville 8 mm", "quantite": 100, "unite": "pièce", "categorie": "", "emplacement": "", "prix": 0.05}
+                ]})
+            } else if consignes.contains("par catégorie") {
+                json!({"categories": {"Cheville 8 mm": "Visserie"}})
+            } else {
+                json!({"nom": "Disjoncteur Legrand DX3 16 A", "description": "Disjoncteur 1P+N 16 A courbe C",
+                       "marque": "Legrand", "reference_fabricant": "406773", "categorie": "ÉLECTRICITÉ",
+                       "unite": "pièce", "champs": [{"cle": "Intensité", "valeur": "16 A"}], "confiance": 90})
+            };
+            axum::Json(json!({"choices": [{"message": {"content":
+                format!("Voici le résultat :\n```json\n{contenu}\n```")}}]}))
+        }),
+    );
+    let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("port");
+    let port = ecoute.local_addr().expect("adresse").port();
+    tokio::spawn(async move {
+        let _ = axum::serve(ecoute, ia).await;
+    });
+    port
+}
+
+#[tokio::test]
+async fn l_ia_lit_les_documents_range_et_remplit_les_fiches() {
+    let port = fausse_ia().await;
+    let app = app().await;
+    let j = installer(&app).await;
+    let js = Some(j.as_str());
+    let (s, v) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"ia_url": format!("http://127.0.0.1:{port}/v1"), "ia_modele": "test", "ia_cle": "secret"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/categories",
+        js,
+        Some(json!({"nom": "Électricité"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    // Texte libre (un bon de commande recopié) : lu par l'IA.
+    let texte = "Commande du 12 mars\nMerci de livrer rapidement\n3 gaines ICTA 20\n100 chevilles de 8\nCordialement";
+    let req = Request::post("/api/v1/import/fichier?nom=commande.txt")
+        .header(header::AUTHORIZATION, format!("Bearer {j}"))
+        .body(Body::from(texte))
+        .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let v: Value =
+        serde_json::from_slice(&rep.into_body().collect().await.expect("corps").to_bytes())
+            .expect("json");
+    assert_eq!(v["feuilles"][0]["nom"], "✨ Lu par l'IA");
+    assert_eq!(v["feuille"], 0);
+    assert_eq!(v["analyse"]["nb_articles"], 2);
+    // La catégorie proposée réutilise celle qui existe (casse et accents ignorés).
+    assert_eq!(v["apercu"][0]["categorie"], "Électricité");
+    assert!(v["apercu"][1]["categorie"].is_null());
+    let jeton_import = v["jeton"].as_str().expect("jeton").to_string();
+
+    // L'IA range l'article qui n'a pas de catégorie.
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/import/categories",
+        js,
+        Some(json!({"jeton": jeton_import, "feuille": 0})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["classes"], 1);
+    assert_eq!(v["apercu"][1]["categorie"], "Visserie");
+    assert_eq!(v["apercu"][0]["categorie"], "Électricité");
+
+    let (s, r) = appel(
+        &app,
+        "POST",
+        "/api/v1/import/appliquer",
+        js,
+        Some(json!({"jeton": jeton_import, "feuille": 0, "mode": "ajouter"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["crees"], 2);
+
+    // Fiche d'après une référence fabricant (pas de code-barres : rien ne sort sur Internet).
+    let (s, f) = appel(
+        &app,
+        "POST",
+        "/api/v1/ia/fiche",
+        js,
+        Some(json!({"reference": "LEG-406773"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{f}");
+    assert_eq!(f["nom"], "Disjoncteur Legrand DX3 16 A");
+    assert_eq!(f["categorie"], "Électricité");
+    assert_eq!(f["categorie_existe"], true);
+    assert_eq!(f["unite"], "pièce");
+    assert!(f["champs"]
+        .as_array()
+        .expect("champs")
+        .iter()
+        .any(|c| c["cle"] == "Référence fabricant" && c["valeur"] == "406773"));
+    assert_eq!(f["images"].as_array().map(Vec::len), Some(0));
+    // La clé de recherche Internet reste secrète.
+    let (_, r) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"web_fournisseur": "serper", "web_cle": "k"})),
+    )
+    .await;
+    assert_ne!(r["web_cle"], "k");
+}

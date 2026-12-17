@@ -1,8 +1,13 @@
-//! Routes de l'assistant d'import (Excel, LibreOffice, CSV, Google Sheets).
+//! Routes de l'assistant d'import : Excel, LibreOffice, CSV, Google Sheets, mais
+//! aussi Word, PDF, texte et photos (bons de livraison, factures…).
 //!
 //! 1. `POST /import/fichier` ou `/import/lien` : lit le fichier, l'analyse et renvoie
-//!    la proposition (feuille, ligne des titres, rôle de chaque colonne, aperçu) ;
+//!    la proposition (feuille, ligne des titres, rôle de chaque colonne, aperçu).
+//!    Un document mis en page (PDF, Word, photo) est confié à l'IA si elle est
+//!    configurée : elle en extrait la liste des articles (feuille « Lu par l'IA ») ;
 //! 2. `POST /import/analyser` : refait l'aperçu avec les choix de l'utilisateur ;
+//!    `POST /import/ia` : fait lire la feuille par l'IA ;
+//!    `POST /import/categories` : l'IA propose une catégorie aux articles qui n'en ont pas ;
 //! 3. `POST /import/appliquer` : importe.
 
 use std::collections::HashSet;
@@ -10,10 +15,13 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use base64ct::{Base64, Encoding as _};
+use scantock_core::documents::{self, TypeFichier};
 use scantock_core::echanges::{LigneImport, ModeQuantite};
 use scantock_core::import_fichier::{self, Analyse, Feuille, Role};
 use scantock_core::modeles::Role as RoleUtilisateur;
@@ -105,16 +113,168 @@ pub async fn fichier(
         return Err(ApiErreur::invalide("Fichier vide"));
     }
     let nom = q.nom.unwrap_or_else(|| "fichier".into());
-    let octets = corps.to_vec();
-    let nom_lecture = nom.clone();
-    // Lecture d'un gros classeur : hors du fil principal.
-    let feuilles =
-        tokio::task::spawn_blocking(move || import_fichier::lire_classeur(&octets, &nom_lecture))
+    lire_et_proposer(&etat, nom, corps.to_vec()).await
+}
+
+/// Nom de la feuille produite par l'IA.
+const FEUILLE_IA: &str = "✨ Lu par l'IA";
+
+/// Lit un fichier reçu (tous formats), le fait lire par l'IA si c'est un document,
+/// le garde en mémoire et renvoie la proposition d'import.
+async fn lire_et_proposer(etat: &Etat, nom: String, octets: Vec<u8>) -> ApiResultat<Json<Value>> {
+    let genre = documents::type_fichier(&octets, &nom);
+    let ia = crate::ia::config(&etat.base).await;
+    let mut feuilles: Vec<Feuille> = vec![];
+    let mut note_ia: Option<String> = None;
+    if genre == TypeFichier::Image {
+        // Photo d'un bon de livraison, d'une étiquette… : seule l'IA peut la lire.
+        let cfg = ia.as_ref().map_err(|_| {
+            ApiErreur::invalide(
+                "Pour lire une photo, configurez l'assistant IA (Réglages → Assistant IA) avec un \
+                 modèle qui comprend les images (Google Gemini par exemple).",
+            )
+        })?;
+        let mime = documents::type_image(&octets).unwrap_or("image/jpeg");
+        let f = lire_avec_ia(etat, cfg, Contenu::Image(&octets, mime))
             .await
-            .map_err(ApiErreur::interne)??;
-    let index = import_fichier::meilleure_feuille(&feuilles);
+            .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+        feuilles.push(f);
+    } else {
+        let nom_lecture = nom.clone();
+        // Lecture d'un gros classeur : hors du fil principal.
+        let brutes = tokio::task::spawn_blocking(move || {
+            import_fichier::lire_classeur(&octets, &nom_lecture)
+        })
+        .await
+        .map_err(|_| ApiErreur::invalide("Fichier illisible"))??;
+        if genre.est_document() || texte_libre(&brutes) {
+            if let Ok(cfg) = &ia {
+                let texte = documents::texte_de_lignes(&brutes[0].lignes, MAX_TEXTE_IA);
+                match lire_avec_ia(etat, cfg, Contenu::Texte(&texte)).await {
+                    Ok(f) => feuilles.push(f),
+                    Err(e) => note_ia = Some(e),
+                }
+            }
+        }
+        feuilles.extend(brutes);
+    }
+    let lu_par_ia = feuilles.first().is_some_and(|f| f.nom == FEUILLE_IA);
+    let index = if lu_par_ia {
+        0
+    } else {
+        import_fichier::meilleure_feuille(&feuilles)
+    };
     let jeton = etat.garder_import(nom.clone(), feuilles.clone());
-    reponse(&etat, &jeton, &nom, &feuilles, index, None, None).await
+    let mut r = reponse(etat, &jeton, &nom, &feuilles, index, None, None).await?;
+    r.0["note_ia"] = json!(note_ia);
+    r.0["document"] = json!(genre.est_document());
+    Ok(r)
+}
+
+/// Feuille d'un fichier texte sans colonnes (une seule cellule par ligne) : mieux lue par l'IA.
+fn texte_libre(feuilles: &[Feuille]) -> bool {
+    feuilles.len() == 1 && {
+        let l = &feuilles[0].lignes;
+        let multi = l.iter().filter(|x| x.len() > 1).count();
+        !l.is_empty() && multi * 3 < l.len()
+    }
+}
+
+/// Texte maximal confié à l'IA (≈ 8 000 mots).
+const MAX_TEXTE_IA: usize = 40_000;
+
+enum Contenu<'a> {
+    Texte(&'a str),
+    Image(&'a [u8], &'a str),
+}
+
+/// Fait extraire à l'IA la liste des articles d'un document ; renvoie une feuille
+/// aux colonnes bien nommées, que l'analyse habituelle reconnaît sans hésiter.
+async fn lire_avec_ia(
+    etat: &Etat,
+    cfg: &crate::ia::ConfigIa,
+    contenu: Contenu<'_>,
+) -> Result<Feuille, String> {
+    let refs = crate::fiche::referentiels(&etat.base).await;
+    let consignes = format!(
+        "Tu lis des documents d'entreprise (bons de livraison, factures, devis, inventaires, listes, \
+         catalogues) pour les importer dans un logiciel de gestion de stock. Extrais CHAQUE article \
+         (produit physique) du document, dans l'ordre, sans en oublier ni en inventer. Ignore les \
+         totaux, frais de port, remises, TVA, adresses et mentions légales. Réponds UNIQUEMENT avec \
+         un objet JSON : {{\"articles\": [{{\"code\": code-barres ou référence de l'article \
+         (sinon \"\"), \"nom\": désignation complète, \"quantite\": nombre ou null, \"unite\": une \
+         des unités possibles ou \"\", \"categorie\": une catégorie EXISTANTE si elle convient, \
+         sinon une catégorie courte et générique que tu proposes, \"emplacement\": seulement s'il \
+         figure dans le document, \"prix\": prix d'achat unitaire HT ou null}}]}}.\n\n{}",
+        refs.consigne()
+    );
+    let message = match contenu {
+        Contenu::Texte(t) => json!({ "role": "user", "content": format!("Document :\n{t}") }),
+        Contenu::Image(octets, mime) => json!({ "role": "user", "content": [
+            { "type": "text", "text": "Voici la photo du document à lire." },
+            { "type": "image_url", "image_url": {
+                "url": format!("data:{mime};base64,{}", Base64::encode_string(octets)) } }
+        ]}),
+    };
+    let rep = crate::ia::discuter(
+        cfg,
+        vec![json!({ "role": "system", "content": consignes }), message],
+        0.1,
+        Duration::from_secs(150),
+    )
+    .await?;
+    let v = crate::ia::extraire_json(&rep)
+        .ok_or_else(|| "L'IA n'a pas renvoyé de liste d'articles lisible".to_string())?;
+    let f = feuille_ia(&v, &refs);
+    if f.lignes.len() <= 1 {
+        return Err("L'IA n'a trouvé aucun article dans ce document".into());
+    }
+    Ok(f)
+}
+
+/// Convertit la réponse de l'IA en feuille (ligne de titres + une ligne par article).
+fn feuille_ia(v: &Value, refs: &crate::fiche::Referentiels) -> Feuille {
+    let texte = |a: &Value, c: &str| match &a[c] {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+    let mut lignes = vec![[
+        "Code",
+        "Désignation",
+        "Quantité",
+        "Unité",
+        "Catégorie",
+        "Emplacement",
+        "Prix d'achat",
+    ]
+    .map(String::from)
+    .to_vec()];
+    for a in v["articles"].as_array().into_iter().flatten().take(2000) {
+        let nom = texte(a, "nom");
+        if nom.is_empty() {
+            continue;
+        }
+        let categorie = texte(a, "categorie");
+        let categorie = if categorie.is_empty() {
+            categorie
+        } else {
+            refs.categorie_existante(&categorie)
+        };
+        lignes.push(vec![
+            texte(a, "code"),
+            nom,
+            texte(a, "quantite"),
+            texte(a, "unite"),
+            categorie,
+            texte(a, "emplacement"),
+            texte(a, "prix"),
+        ]);
+    }
+    Feuille {
+        nom: FEUILLE_IA.into(),
+        lignes,
+    }
 }
 
 #[derive(Deserialize)]
@@ -200,15 +360,7 @@ pub async fn lien(
     } else {
         url.rsplit('/').next().unwrap_or("fichier").to_string()
     };
-    let octets = octets.to_vec();
-    let nom_lecture = nom.clone();
-    let feuilles =
-        tokio::task::spawn_blocking(move || import_fichier::lire_classeur(&octets, &nom_lecture))
-            .await
-            .map_err(ApiErreur::interne)??;
-    let index = import_fichier::meilleure_feuille(&feuilles);
-    let jeton = etat.garder_import(nom.clone(), feuilles.clone());
-    reponse(&etat, &jeton, &nom, &feuilles, index, None, None).await
+    lire_et_proposer(&etat, nom, octets.to_vec()).await
 }
 
 /// Réglages de l'utilisateur pour l'aperçu ou l'import.
@@ -252,6 +404,164 @@ pub async fn analyser(
         r.roles.clone(),
     )
     .await
+}
+
+/// Fait lire la feuille choisie par l'IA (tableau désordonné, document…).
+pub async fn lire_ia(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(r): JsonFr<Reglages>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(RoleUtilisateur::Utilisateur)?;
+    let f = etat.fichier_import(&r.jeton).ok_or_else(fichier_expire)?;
+    let cfg = crate::ia::config(&etat.base)
+        .await
+        .map_err(|e| ApiErreur::invalide(&e))?;
+    let source = f
+        .feuilles
+        .get(r.feuille)
+        .ok_or_else(|| ApiErreur::invalide("Feuille inconnue"))?;
+    let texte = documents::texte_de_lignes(&source.lignes, MAX_TEXTE_IA);
+    let lue = lire_avec_ia(&etat, &cfg, Contenu::Texte(&texte))
+        .await
+        .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+    let mut feuilles: Vec<Feuille> = f
+        .feuilles
+        .iter()
+        .filter(|x| x.nom != FEUILLE_IA)
+        .cloned()
+        .collect();
+    feuilles.insert(0, lue);
+    etat.maj_import(&r.jeton, feuilles.clone());
+    reponse(&etat, &r.jeton, &f.nom, &feuilles, 0, None, None).await
+}
+
+/// L'IA propose une catégorie à chaque article qui n'en a pas.
+pub async fn categories_ia(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(r): JsonFr<Reglages>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(RoleUtilisateur::Utilisateur)?;
+    let f = etat.fichier_import(&r.jeton).ok_or_else(fichier_expire)?;
+    let cfg = crate::ia::config(&etat.base)
+        .await
+        .map_err(|e| ApiErreur::invalide(&e))?;
+    let mut feuille = f
+        .feuilles
+        .get(r.feuille)
+        .cloned()
+        .ok_or_else(|| ApiErreur::invalide("Feuille inconnue"))?;
+    let analyse = import_fichier::analyser(&feuille, titres(&r));
+    let mut roles = r
+        .roles
+        .clone()
+        .unwrap_or_else(|| analyse.colonnes.iter().map(|c| c.role).collect());
+    let col_nom = roles
+        .iter()
+        .position(|x| *x == Role::Nom)
+        .ok_or_else(|| ApiErreur::invalide("Indiquez d'abord la colonne du nom des articles"))?;
+    let titres_l = analyse.ligne_titres;
+    // Colonne des catégories : celle du fichier, sinon une nouvelle à la fin.
+    let col_cat = match roles.iter().position(|x| *x == Role::Categorie) {
+        Some(c) => c,
+        None => {
+            let c = feuille
+                .lignes
+                .iter()
+                .map(Vec::len)
+                .max()
+                .unwrap_or(0)
+                .max(roles.len());
+            roles.resize(c, Role::Ignorer);
+            roles.push(Role::Categorie);
+            c
+        }
+    };
+    let debut = titres_l.map_or(0, |t| t + 1);
+    fn cellule(l: &[String], i: usize) -> &str {
+        l.get(i).map(|s| s.trim()).unwrap_or("")
+    }
+    let mut a_classer: Vec<String> = feuille.lignes[debut.min(feuille.lignes.len())..]
+        .iter()
+        .filter(|l| cellule(l, col_cat).is_empty())
+        .map(|l| cellule(l, col_nom).to_string())
+        .filter(|n| !n.is_empty())
+        .collect();
+    a_classer.sort();
+    a_classer.dedup();
+    a_classer.truncate(400);
+    if a_classer.is_empty() {
+        return Err(ApiErreur::invalide(
+            "Tous les articles ont déjà une catégorie",
+        ));
+    }
+    let refs = crate::fiche::referentiels(&etat.base).await;
+    let consignes = format!(
+        "Tu ranges les articles d'un stock d'entreprise par catégorie. Pour chaque article, choisis \
+         une catégorie EXISTANTE si elle convient ; sinon propose une catégorie courte et générique \
+         (2 ou 3 mots, au pluriel si naturel, ex. « Câbles », « Visserie », « Éclairage »), en \
+         réutilisant les mêmes nouvelles catégories pour les articles semblables : une dizaine de \
+         catégories au total suffit en général. Réponds UNIQUEMENT avec un objet JSON \
+         {{\"categories\": {{\"nom de l'article exactement comme fourni\": \"catégorie\"}}}}.\n\n{}",
+        refs.consigne()
+    );
+    let rep = crate::ia::discuter(
+        &cfg,
+        vec![
+            json!({ "role": "system", "content": consignes }),
+            json!({ "role": "user", "content": format!("Articles :\n{}", a_classer.join("\n")) }),
+        ],
+        0.1,
+        Duration::from_secs(120),
+    )
+    .await
+    .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+    let v = crate::ia::extraire_json(&rep).ok_or_else(|| {
+        ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", "Réponse de l'IA illisible")
+    })?;
+    let carte = v["categories"].as_object().cloned().unwrap_or_default();
+    let mut classes = 0usize;
+    for (i, l) in feuille.lignes.iter_mut().enumerate() {
+        if Some(i) == titres_l {
+            if l.len() <= col_cat {
+                l.resize(col_cat + 1, String::new());
+            }
+            if l[col_cat].trim().is_empty() {
+                l[col_cat] = "Catégorie".into();
+            }
+            continue;
+        }
+        if i < debut || !cellule(l, col_cat).is_empty() {
+            continue;
+        }
+        let nom = cellule(l, col_nom).to_string();
+        if let Some(c) = carte.get(&nom).and_then(|c| c.as_str()).map(str::trim) {
+            if !c.is_empty() {
+                if l.len() <= col_cat {
+                    l.resize(col_cat + 1, String::new());
+                }
+                l[col_cat] = refs.categorie_existante(c);
+                classes += 1;
+            }
+        }
+    }
+    let mut feuilles: Vec<Feuille> = f.feuilles.as_ref().clone();
+    feuilles[r.feuille] = feuille;
+    etat.maj_import(&r.jeton, feuilles.clone());
+    let lt = r.ligne_titres.map(|n| usize::try_from(n).ok());
+    let mut rep = reponse(
+        &etat,
+        &r.jeton,
+        &f.nom,
+        &feuilles,
+        r.feuille,
+        lt,
+        Some(roles),
+    )
+    .await?;
+    rep.0["classes"] = json!(classes);
+    Ok(rep)
 }
 
 /// Import définitif.

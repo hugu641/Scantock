@@ -232,7 +232,7 @@ function sectionApparence(): HTMLElement {
 function sectionIa(): HTMLElement {
   const r = etat.reglages;
   const url = h("input", { type: "url", placeholder: "https://generativelanguage.googleapis.com/v1beta/openai", props: { value: r.ia_url ?? "" } });
-  const modele = h("input", { type: "text", placeholder: "gemini-2.0-flash", props: { value: r.ia_modele ?? "" } });
+  const modele = h("input", { type: "text", placeholder: "gemini-2.5-flash", props: { value: r.ia_modele ?? "" } });
   const cle = h("input", { type: "password", autocomplete: "new-password", props: { value: r.ia_cle ?? "" } });
   const preset = (libelle: string, u: string, m: string) => {
     const b = h("button", { class: "btn btn-petit", type: "button" }, libelle);
@@ -242,9 +242,29 @@ function sectionIa(): HTMLElement {
     });
     return b;
   };
+  // Recherche sur Internet : informations fraîches et photos des produits.
+  const fournisseur = liste(
+    [
+      { valeur: "", libelle: t("web.aucun") },
+      { valeur: "serper", libelle: "Serper (résultats Google)" },
+      { valeur: "brave", libelle: "Brave Search" },
+    ],
+    r.web_fournisseur ?? "",
+  );
+  const cleWeb = h("input", { type: "password", autocomplete: "new-password", props: { value: r.web_cle ?? "" } });
+  const champCleWeb = champ(t("web.cle"), cleWeb, t("web.cle_aide"));
+  const majWeb = () => (champCleWeb.hidden = !fournisseur.value);
+  fournisseur.addEventListener("change", majWeb);
+  majWeb();
   const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
   const sauver = async () => {
-    etat.reglages = await api("PUT", "/reglages", { ia_url: url.value.trim(), ia_modele: modele.value.trim(), ia_cle: cle.value });
+    etat.reglages = await api("PUT", "/reglages", {
+      ia_url: url.value.trim(),
+      ia_modele: modele.value.trim(),
+      ia_cle: cle.value,
+      web_fournisseur: fournisseur.value,
+      web_cle: cleWeb.value.trim(),
+    });
   };
   enregistrer.addEventListener("click", () =>
     void occupe(enregistrer, async () => {
@@ -264,10 +284,21 @@ function sectionIa(): HTMLElement {
     t("ia.section"),
     "idee",
     h("p", { class: "discret petit" }, t("ia.aide")),
-    h("div", { class: "actions" }, preset(t("ia.preset_gemini"), "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash"), preset(t("ia.preset_groq"), "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile")),
+    h(
+      "div",
+      { class: "actions gauche" },
+      preset(t("ia.preset_gemini"), "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+      preset(t("ia.preset_groq"), "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+      preset(t("ia.preset_groq_web"), "https://api.groq.com/openai/v1", "groq/compound"),
+    ),
+    h("p", { class: "discret petit" }, t("ia.presets_aide")),
     champ(t("ia.url"), url),
     champ(t("ia.modele"), modele),
     champ(t("ia.cle"), cle, t("ia.cle_aide")),
+    h("h3", null, t("web.titre")),
+    h("p", { class: "discret petit" }, t("web.aide")),
+    champ(t("web.fournisseur"), fournisseur),
+    champCleWeb,
     h("div", { class: "actions" }, enregistrer, tester),
   );
 }

@@ -1,6 +1,6 @@
 // Composants d'interface réutilisés par plusieurs pages.
 
-import { api, chargerImage } from "./api";
+import { api, apiFichier, chargerImage } from "./api";
 import { champ, fenetre, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
 import { chargerReferentiels, devise, etat, peut, suiviPrix, unites } from "./etat";
 import { dateRelative, montant, nombre, t } from "./i18n";
@@ -278,6 +278,30 @@ function listeAvecCreation(type: "categories" | "emplacements", select: HTMLSele
   );
 }
 
+/** Fiche proposée par le serveur d'après une référence (`POST /ia/fiche`). */
+interface FicheProposee {
+  nom: string;
+  description: string;
+  categorie: string | null;
+  unite: string | null;
+  champs: Champ[];
+  images: { donnees: string; source: string }[];
+  sources: string[];
+  ia: boolean;
+  web: boolean;
+  erreur_ia: string | null;
+}
+
+/** Convertit une image `data:…;base64,…` en Blob (sans `fetch`, bloqué par la CSP). */
+function blobDepuisDataUri(uri: string): Blob {
+  const [entete, donnees] = uri.split(",", 2);
+  const type = /data:([^;]+)/.exec(entete)?.[1] ?? "image/jpeg";
+  const binaire = atob(donnees);
+  const octets = new Uint8Array(binaire.length);
+  for (let i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
+  return new Blob([octets], { type });
+}
+
 /** Formulaire de création / modification de produit. */
 export function formulaireProduit(
   initial: Produit | null,
@@ -311,31 +335,95 @@ export function formulaireProduit(
     props: { value: initial ? initial.codes.filter((c) => c !== initial.code).join("\n") : "" },
   });
   const suggestion = h("p", { class: "suggestion-code petit", hidden: true });
-  // Article inconnu : on pré-remplit le formulaire d'après le code-barres (à vérifier).
-  if (creation && /^\d{6,14}$/.test(code.value) && !nom.value) {
-    suggestion.hidden = false;
-    suggestion.textContent = t("produit.recherche_en_cours");
-    void api<{ suggestion: { nom: string; description: string; marque: string; source: string } | null }>(
-      "GET",
-      `/recherche-code/${encodeURIComponent(code.value)}`,
-    )
-      .then((r) => {
-        const s = r.suggestion;
-        if (!s || nom.value) {
-          suggestion.hidden = true;
-          return;
-        }
-        nom.value = s.marque && !s.nom.toLowerCase().includes(s.marque.toLowerCase()) ? `${s.nom} — ${s.marque}` : s.nom;
-        if (!description.value) description.value = s.description;
-        suggestion.textContent = t("produit.recherche_trouve", { source: s.source });
-      })
-      .catch(() => {
-        suggestion.hidden = true;
-      });
-  }
+  const propositions = h("div", { class: "propositions-fiche", hidden: true });
+  /** Photo trouvée sur Internet et choisie (data URI), enregistrée avec l'article. */
+  let photoChoisie: string | null = null;
   const zoneChamps = h("div", { class: "champs-perso" });
   const ajouterChamp = (c: Champ) => zoneChamps.appendChild(ligneChamp(c, (el) => el.remove()));
   (initial?.champs ?? []).forEach(ajouterChamp);
+
+  // Fiche proposée d'après la référence (bases ouvertes, Internet, IA).
+  const appliquerFiche = (f: FicheProposee, auto: boolean) => {
+    const rien = !f.nom && !f.images.length && !f.categorie;
+    if (rien) {
+      if (auto) suggestion.hidden = true;
+      else suggestion.textContent = t("produit.fiche_rien");
+      return;
+    }
+    if (f.nom && (!nom.value || !auto)) nom.value = f.nom;
+    if (f.description && !description.value) description.value = f.description;
+    if (f.unite && creation && Array.from(unite.options).some((o) => o.value === f.unite)) unite.value = f.unite;
+    const cles = new Set(Array.from(zoneChamps.querySelectorAll<HTMLInputElement>(".cle")).map((c) => c.value.trim().toLowerCase()));
+    const nouveaux = f.champs.filter((c) => !cles.has(c.cle.toLowerCase()));
+    nouveaux.forEach(ajouterChamp);
+    if (nouveaux.length) zoneChamps.closest("details")?.setAttribute("open", "");
+    suggestion.textContent = t("produit.fiche_trouvee", { sources: f.sources.join(", ") || "Internet" }) + (f.ia || !f.erreur_ia ? "" : ` (${f.erreur_ia})`);
+    const blocs: HTMLElement[] = [];
+    // Catégorie proposée.
+    if (f.categorie) {
+      const existante = etat.categories.find((c) => c.nom === f.categorie);
+      if (existante) {
+        if (!categorie.value) categorie.value = String(existante.id);
+        blocs.push(h("p", { class: "petit discret" }, t("produit.categorie_proposee", { nom: existante.nom })));
+      } else if (peut("utilisateur")) {
+        const creerCat = h("button", { class: "btn btn-petit", type: "button" }, icone("plus"), t("produit.creer_categorie", { nom: f.categorie }));
+        creerCat.addEventListener("click", () =>
+          void occupe(creerCat, async () => {
+            const cree = await api<{ id: number }>("POST", "/categories", { nom: f.categorie, couleur: "#0f766e" });
+            await chargerReferentiels();
+            remplacer(categorie, h("option", { value: "" }, t("produit.aucune")), etat.categories.map((c) => h("option", { value: String(c.id) }, c.nom)));
+            categorie.value = String(cree.id);
+            creerCat.replaceWith(h("p", { class: "petit discret" }, t("produit.categorie_proposee", { nom: f.categorie ?? "" })));
+          }),
+        );
+        blocs.push(h("div", { class: "categorie-proposee" }, h("span", { class: "petit" }, t("produit.categorie_proposee", { nom: f.categorie })), creerCat));
+      }
+    }
+    // Photos : l'utilisateur touche celle qui correspond.
+    if (f.images.length) {
+      const note = h("p", { class: "petit discret" }, t("produit.photos_trouvees"));
+      const vignettes: HTMLButtonElement[] = [];
+      const choisir = (b: HTMLButtonElement | null, donnees: string | null) => {
+        photoChoisie = donnees;
+        vignettes.forEach((v) => v.classList.toggle("choisie", v === b));
+        note.textContent = donnees ? t("produit.photo_choisie") : t("produit.photos_trouvees");
+      };
+      const aucune = h("button", { class: "vignette-web aucune", type: "button" }, t("produit.aucune_photo"));
+      aucune.addEventListener("click", () => choisir(aucune, null));
+      vignettes.push(aucune);
+      for (const img of f.images) {
+        const b = h("button", { class: "vignette-web", type: "button", title: img.source }, h("img", { src: img.donnees, alt: "" }), h("span", null, img.source));
+        b.addEventListener("click", () => choisir(b, img.donnees));
+        vignettes.push(b);
+      }
+      blocs.push(note, h("div", { class: "vignettes-web" }, vignettes));
+      // Sans photo existante, la première est présélectionnée.
+      if (!initial?.photo) choisir(vignettes[1], f.images[0].donnees);
+    }
+    if (!f.ia) blocs.push(h("p", { class: "petit discret" }, t("produit.fiche_sans_ia")));
+    remplacer(propositions, blocs);
+    propositions.hidden = blocs.length === 0;
+  };
+  const chercherFiche = async (auto: boolean) => {
+    const reference = code.value.trim();
+    if (!reference && !nom.value.trim()) {
+      suggestion.hidden = false;
+      suggestion.textContent = t("produit.chercher_vide");
+      return;
+    }
+    suggestion.hidden = false;
+    suggestion.textContent = t("produit.recherche_en_cours");
+    const f = await api<FicheProposee>("POST", "/ia/fiche", { reference, nom: auto ? "" : nom.value.trim() });
+    appliquerFiche(f, auto);
+  };
+  const chercherWeb = h("button", { class: "btn", type: "button", title: t("produit.chercher_web_aide") }, icone("recherche"), t("produit.chercher_web"));
+  chercherWeb.addEventListener("click", () => void occupe(chercherWeb, () => chercherFiche(false)));
+  // Article inconnu : on pré-remplit le formulaire d'après le code-barres (à vérifier).
+  if (creation && /^\d{6,14}$/.test(code.value) && !nom.value) {
+    void chercherFiche(true).catch(() => {
+      suggestion.hidden = true;
+    });
+  }
 
   const genererCode = h("button", { class: "btn", type: "button", title: t("produit.generer_code_aide") }, t("produit.generer_code"));
   genererCode.addEventListener("click", () =>
@@ -399,9 +487,16 @@ export function formulaireProduit(
               champs,
             };
             if (creation) donnees.quantite = nombreOuNull(qte.value) ?? 0;
-            const p = initial
+            let p = initial
               ? await api<Produit>("PUT", `/produits/${initial.id}`, donnees)
               : await api<Produit>("POST", "/produits", donnees);
+            if (photoChoisie) {
+              try {
+                p = await apiFichier<Produit>("POST", `/produits/${p.id}/photo`, blobDepuisDataUri(photoChoisie), "application/octet-stream");
+              } catch {
+                toast(t("produit.photo_web_erreur"), "erreur");
+              }
+            }
             toast(creation ? t("produit.cree") : t("produit.enregistre"), "succes");
             surEnregistre(p);
           });
@@ -409,6 +504,7 @@ export function formulaireProduit(
       },
     },
     suggestion,
+    propositions,
     champ(t("produit.nom"), nom),
     h(
       "div",
@@ -416,6 +512,7 @@ export function formulaireProduit(
       h("label", { for: "code-produit" }, t("produit.code")),
       h("div", { class: "ligne" }, Object.assign(code, { id: "code-produit" }), scannerCode, genererCode),
       h("small", { class: "aide" }, t("produit.code_aide")),
+      h("div", { class: "ligne ligne-chercher-web" }, chercherWeb, h("small", { class: "aide" }, t("produit.chercher_web_aide"))),
     ),
     h(
       "div",

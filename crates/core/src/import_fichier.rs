@@ -19,6 +19,9 @@ use calamine::{open_workbook_auto_from_rs, Data, Reader};
 use serde::{Deserialize, Serialize};
 
 use crate::base::nettoyer_code;
+use crate::documents::{
+    lignes_texte, lire_word, lire_writer, texte_pdf, type_fichier, TypeFichier,
+};
 use crate::echanges::{lire_nombre, LigneImport, ModeQuantite};
 use crate::erreur::{Erreur, Resultat};
 use crate::modeles::Champ;
@@ -127,6 +130,58 @@ pub fn decoder_texte(octets: &[u8]) -> String {
 
 /// Lit un classeur (xlsx, xls, xlsb, ods) ou un fichier texte (CSV, TSV).
 pub fn lire_classeur(octets: &[u8], nom_fichier: &str) -> Resultat<Vec<Feuille>> {
+    let nom_court = nom_fichier
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(nom_fichier)
+        .to_string();
+    let document = |lignes: Vec<Vec<String>>| -> Resultat<Vec<Feuille>> {
+        let lignes: Vec<Vec<String>> = lignes.into_iter().take(MAX_LIGNES).map(tronquer).collect();
+        if lignes.iter().all(|l| l.is_empty()) {
+            return Err(Erreur::invalide(
+                "Le document ne contient aucun texte lisible",
+            ));
+        }
+        Ok(vec![Feuille {
+            nom: nom_court.clone(),
+            lignes,
+        }])
+    };
+    match type_fichier(octets, nom_fichier) {
+        TypeFichier::Word => {
+            return document(
+                lire_word(octets).ok_or_else(|| Erreur::invalide("Document Word illisible"))?,
+            )
+        }
+        TypeFichier::Writer => {
+            return document(
+                lire_writer(octets)
+                    .ok_or_else(|| Erreur::invalide("Document LibreOffice illisible"))?,
+            )
+        }
+        TypeFichier::Pdf => {
+            let texte = texte_pdf(octets).unwrap_or_default();
+            if texte.trim().is_empty() {
+                return Err(Erreur::invalide(
+                    "Ce PDF ne contient pas de texte (document scanné) : prenez-le en photo \
+                     et envoyez la photo, l'assistant IA saura la lire.",
+                ));
+            }
+            return document(lignes_texte(&texte));
+        }
+        TypeFichier::Image => {
+            return Err(Erreur::invalide(
+                "Pour lire une photo, configurez l'assistant IA (Réglages → Assistant IA) \
+                 avec un modèle qui comprend les images (Google Gemini par exemple).",
+            ))
+        }
+        TypeFichier::WordAncien => {
+            return Err(Erreur::invalide(
+                "Ancien format Word (.doc) : ouvrez-le et enregistrez-le en .docx ou en PDF.",
+            ))
+        }
+        TypeFichier::Tableur | TypeFichier::Texte => {}
+    }
     let tableur = octets.starts_with(b"PK\x03\x04") // xlsx, ods (archive zip)
         || octets.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]); // xls
     if tableur {

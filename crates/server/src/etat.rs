@@ -429,6 +429,16 @@ impl Etat {
         jeton
     }
 
+    /// Remplace les feuilles d'un fichier en cours d'import (lecture par l'IA…).
+    pub fn maj_import(&self, jeton: &str, feuilles: Vec<scantock_core::import_fichier::Feuille>) {
+        if let Ok(mut m) = self.imports.lock() {
+            if let Some(f) = m.get_mut(jeton) {
+                f.feuilles = Arc::new(feuilles);
+                f.depuis = Instant::now();
+            }
+        }
+    }
+
     /// Fichier en cours d'import.
     pub fn fichier_import(&self, jeton: &str) -> Option<FichierImport> {
         let m = self.imports.lock().ok()?;

@@ -70,7 +70,7 @@
     <li><a href="#scanner">Scanner sur le PC</a></li>
     <li><a href="#telephone">Le téléphone comme douchette</a></li>
     <li><a href="#postes">Les postes de scan (QR permanent)</a></li>
-    <li><a href="#import">Importer un fichier Excel ou Google Sheets</a></li>
+    <li><a href="#import">Importer un fichier (Excel, PDF, Word, photo…)</a></li>
     <li><a href="#historique">L'historique</a></li>
     <li><a href="#etiquettes">Les étiquettes</a></li>
     <li><a href="#alertes">Les alertes de stock bas</a></li>
@@ -144,7 +144,7 @@
   <h3>Trouver un article</h3>
   <p>Tapez un nom ou un code dans la recherche — ou scannez directement le code-barres avec la douchette. Les filtres trient par <strong>catégorie</strong>, <strong>emplacement</strong> ou <strong>stock bas uniquement</strong>. Cliquez sur un article pour ouvrir sa fiche : stock, historique de l'article, et boutons d'entrée, de sortie, d'inventaire et de déplacement vers un autre emplacement.</p>
   <h3>Créer un article</h3>
-  <div class="astuce"><strong>Fiche pré-remplie</strong>Quand vous scannez un code-barres inconnu, Scantock cherche l'article dans des bases ouvertes sur Internet (Open Food Facts, Open Products Facts, UPCitemdb) et <strong>pré-remplit le nom et la description</strong>. Vérifiez et corrigez avant d'enregistrer. Seul le code-barres est envoyé. Pour le matériel professionnel, la base est parfois incomplète : le formulaire reste alors vide. L'administrateur peut désactiver cette recherche.</div>
+  <div class="astuce"><strong>Fiche remplie toute seule</strong>Quand vous scannez un code-barres inconnu, ou quand vous tapez la <strong>référence exacte</strong> puis <span class="bouton">Chercher sur Internet</span>, Scantock cherche l'article dans des bases ouvertes (Open Food Facts, Open Products Facts, UPCitemdb), sur Internet si un service de recherche est configuré, et demande à l'assistant IA de proposer une fiche : <strong>nom, description, catégorie, unité, caractéristiques et photos</strong>. Touchez la photo qui correspond (ou « Aucune photo ») ; si la catégorie proposée n'existe pas, un bouton la crée. Vérifiez et corrigez avant d'enregistrer. Seule la référence est envoyée.</div>
   <div class="deux">
     <ol class="etapes">
       <li><span class="chemin">Stock › Nouveau produit</span> (ou scannez un code inconnu : Scantock propose de le créer).</li>
@@ -221,8 +221,8 @@
 </section>
 
 <section id="import">
-  <h2>8. Importer un fichier Excel ou Google Sheets</h2>
-  <p>Votre stock existe déjà dans un tableur ? <span class="chemin">Stock › Importer</span> accepte le fichier <strong>tel quel</strong> : Excel (<code>.xlsx</code>, <code>.xls</code>), LibreOffice (<code>.ods</code>), <code>.csv</code>, ou un <strong>lien Google Sheets</strong> partagé « Tous les utilisateurs disposant du lien ».</p>
+  <h2>8. Importer un fichier (Excel, PDF, Word, photo…)</h2>
+  <p>Votre stock existe déjà quelque part ? <span class="chemin">Stock › Importer</span> accepte le fichier <strong>tel quel</strong> : Excel (<code>.xlsx</code>, <code>.xls</code>), LibreOffice (<code>.ods</code>, <code>.odt</code>), <code>.csv</code>, Word (<code>.docx</code>), <strong>PDF</strong>, texte, une <strong>photo d'un bon de livraison ou d'une facture</strong>, ou un <strong>lien Google Sheets</strong> partagé « Tous les utilisateurs disposant du lien ».</p>
   <figure><img src="images/import.jpg" alt=""><figcaption>L'assistant indique le rôle de chaque colonne, avec son degré de confiance et la raison</figcaption></figure>
   <ul>
     <li>L'assistant trouve la bonne feuille et la ligne des titres, et ignore les lignes vides, les totaux et les titres répétés.</li>
@@ -230,7 +230,13 @@
     <li>Il sépare les quantités des unités (« 24 rouleaux » → 24, rouleau).</li>
     <li>Il indique les articles <strong>nouveaux</strong> et ceux <strong>déjà en stock</strong>, et vous demande si les quantités sont <strong>le stock actuel</strong> (elles remplacent) ou <strong>une livraison</strong> (elles s'ajoutent).</li>
   </ul>
-  <p>Rien n'est modifié avant le bouton <span class="bouton">Importer</span>. Les écarts sont enregistrés dans l'historique. L'analyse se fait entièrement sur votre serveur, sans Internet.</p>
+  <h3>Avec l'assistant IA</h3>
+  <ul>
+    <li>Un <strong>PDF, un document Word ou une photo</strong> est lu par l'IA, qui en extrait chaque article (code, désignation, quantité, unité, catégorie, prix) dans la feuille « ✨ Lu par l'IA ». Le document brut reste disponible dans la liste <strong>Feuille</strong>.</li>
+    <li><span class="bouton">✨ Faire lire par l'IA</span> : pour un tableau désordonné ou mal compris.</li>
+    <li><span class="bouton">✨ Ranger par catégorie avec l'IA</span> : chaque article sans catégorie en reçoit une — vos catégories existantes d'abord, de nouvelles seulement si besoin.</li>
+  </ul>
+  <p>Rien n'est modifié avant le bouton <span class="bouton">Importer</span>. Les écarts sont enregistrés dans l'historique. Sans IA, l'analyse se fait entièrement sur votre serveur, sans Internet ; avec l'IA, le contenu du fichier est envoyé à votre fournisseur d'IA.</p>
 </section>
 
 <section id="historique">
@@ -290,7 +296,10 @@
     <li>Administrateur : <span class="chemin">Réglages › Assistant IA</span>, cliquez sur le fournisseur choisi (l'adresse et le modèle se remplissent), collez la clé, puis <span class="bouton">Enregistrer</span> et <span class="bouton">Tester l'IA</span>.</li>
     <li>Dans <span class="chemin">Conseils IA</span>, cliquez sur <span class="bouton">Demander conseil à l'IA</span> : la dernière analyse reste affichée avec sa date.</li>
   </ol>
-  <div class="attention"><strong>Confidentialité</strong>Seules des statistiques sont envoyées au fournisseur d'IA (nom de l'article, stock, seuil, consommation par jour) : jamais les noms des utilisateurs ni vos réglages. Tant que rien n'est configuré, aucune donnée ne part. Les offres gratuites et les noms de modèles évoluent : si le test échoue, changez le champ « Modèle ».</div>
+  <p>La même IA sert aussi à <strong>lire les fichiers importés</strong> (PDF, Word, photos), à <strong>ranger les articles par catégorie</strong> et à <strong>remplir les fiches</strong> d'après une référence. Google Gemini lit les photos ; « Groq + Internet » (modèle <code>groq/compound</code>) cherche lui-même sur le Web.</p>
+  <h3>Recherche sur Internet et photos (facultatif)</h3>
+  <p>Dans la même section, choisissez un <strong>service de recherche</strong> — Serper (résultats Google, 2 500 recherches offertes sur serper.dev) ou Brave Search — et collez sa clé. Scantock pourra alors trouver des <strong>photos des produits</strong> et des informations à jour sur une référence, que l'IA utilise pour rédiger la fiche.</p>
+  <div class="attention"><strong>Confidentialité</strong>Pour les conseils, seules des statistiques sont envoyées au fournisseur d'IA (nom de l'article, stock, seuil, consommation par jour) ; pour un import, le contenu du fichier envoyé ; pour une fiche, la référence saisie. Jamais les noms des utilisateurs ni vos réglages. Tant que rien n'est configuré, aucune donnée ne part. Les offres gratuites et les noms de modèles évoluent : si le test échoue, changez le champ « Modèle ».</div>
 </section>
 
 <section id="utilisateurs">

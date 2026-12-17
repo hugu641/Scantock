@@ -15,7 +15,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - [Principe de fonctionnement](#-principe-de-fonctionnement)
 - [Installation](#-installation)
 - [Premier lancement](#-premier-lancement)
-- [Importer un stock existant](#-importer-un-stock-existant-excel-google-sheets)
+- [Importer un stock existant](#-importer-un-stock-existant-excel-google-sheets-pdf-word-photo)
 - [Postes de scan (QR permanent)](#️-postes-de-scan-qr-code-permanent)
 - [Scanner USB](#-scanner-usb)
 - [Configuration du serveur](#-configuration-du-serveur)
@@ -41,7 +41,8 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 📊 Tableau de bord : nombre d'articles, ruptures, stock bas, derniers mouvements (valeur du stock en option).
 - 🧩 **Générique** : catégories et emplacements (créables directement depuis la fiche article), unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos, suivi des prix en option.
 - 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
-- 🧠 **Import intelligent** d'un stock existant depuis **Excel, LibreOffice, CSV ou Google Sheets** : l'assistant comprend tout seul le tableau.
+- 🧠 **Import intelligent, tous formats** : **Excel, LibreOffice, CSV, Google Sheets, Word, PDF, texte… et même une photo de bon de livraison**. L'assistant comprend tout seul le tableau ; avec l'IA, il lit les documents article par article et **range chaque article dans une catégorie**.
+- 🔎 **Fiche automatique d'après la référence** : saisissez la référence exacte ou scannez le code-barres, Scantock cherche le produit (bases ouvertes, Internet, IA) et propose **nom, description, catégorie, caractéristiques et photos** à valider.
 - 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
 - 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.
 - 🔒 HTTPS intégré (certificat auto-signé généré au premier lancement ou certificat personnalisé), auto-hébergé : vos données restent chez vous.
@@ -238,7 +239,7 @@ Configuration dans *Réglages › Alertes de stock bas* (administrateur) :
 
 Le bouton *Envoyer une alerte de test* vérifie la configuration.
 
-## 📥 Importer un stock existant (Excel, Google Sheets)
+## 📥 Importer un stock existant (Excel, Google Sheets, PDF, Word, photo)
 
 *Stock › Importer* (ou *Réglages › Import / export*) accepte votre fichier **tel quel**, sans le remettre en forme :
 `.xlsx`, `.xls`, `.ods`, `.csv`, ou un **lien Google Sheets** (partagé « Tous les utilisateurs disposant du lien »).
@@ -252,7 +253,9 @@ Un assistant analyse le fichier et vous montre ce qu'il a compris avant d'import
 
 Vous corrigez un rôle d'un clic si besoin, l'aperçu se met à jour, puis vous importez. Les écarts de stock sont enregistrés dans l'historique.
 
-> L'assistant fonctionne **entièrement sur votre serveur, sans Internet ni service d'IA externe** : vos données restent chez vous, même sur un vieux PC.
+> L'analyse des tableurs fonctionne **entièrement sur votre serveur, sans Internet ni service d'IA externe** : vos données restent chez vous, même sur un vieux PC.
+
+**Documents et photos (avec l'assistant IA).** Word (`.docx`), LibreOffice Writer (`.odt`), PDF, texte, ou une **photo** d'un bon de livraison ou d'une facture : si l'assistant IA est configuré (*Réglages › Assistant IA*), il lit le document et en extrait chaque article (code, désignation, quantité, unité, catégorie, prix) dans une feuille « ✨ Lu par l'IA », que vous vérifiez dans l'aperçu habituel. Deux boutons aident aussi sur n'importe quel fichier : **✨ Faire lire par l'IA** (tableau désordonné) et **✨ Ranger par catégorie avec l'IA** (l'IA réutilise vos catégories existantes et en propose de nouvelles si besoin). Pour les photos, choisissez un modèle qui comprend les images (Google Gemini). Sans IA, les tableaux des documents Word et le texte des PDF sont tout de même analysés.
 
 ## 🏷️ Postes de scan (QR code permanent)
 
@@ -343,6 +346,8 @@ Authentification : `POST /connexion` avec `{"utilisateur_id": 1, "pin": "1234"}`
 | `POST` | `/import.csv` | Import CSV |
 | `POST` | `/import/fichier?nom=…`, `/import/lien` | Assistant d'import : envoi d'un classeur ou d'un lien, renvoie l'analyse |
 | `POST` | `/import/analyser`, `/import/appliquer` | Assistant d'import : corriger l'analyse, puis importer |
+| `POST` | `/import/ia`, `/import/categories` | Assistant d'import : faire lire la feuille par l'IA, ranger les articles par catégorie |
+| `POST` | `/ia/fiche` | Fiche proposée d'après une référence (bases ouvertes, Internet, IA, photos) |
 | `GET` `POST` | `/backup`, `/restore` | Sauvegarde / restauration |
 | `GET` | `/connexion-info` | Adresses et empreinte du certificat |
 | `GET` | `/ws` | WebSocket temps réel |

@@ -35,6 +35,8 @@ pub const CLES_REGLAGES: &[&str] = &[
     "ia_url",
     "ia_modele",
     "ia_cle",
+    "web_fournisseur",
+    "web_cle",
     // « 0 » : désactive la recherche d'un code-barres inconnu sur Internet.
     "recherche_code",
 ];

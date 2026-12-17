@@ -5,6 +5,7 @@
 
 pub mod abonnements;
 pub mod base;
+pub mod documents;
 pub mod echanges;
 pub mod erreur;
 pub mod import_fichier;

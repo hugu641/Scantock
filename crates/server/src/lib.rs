@@ -12,6 +12,7 @@ pub mod auth;
 pub mod codes;
 pub mod erreur;
 pub mod etat;
+pub mod fiche;
 pub mod ia;
 pub mod import_assistant;
 pub mod maj;
@@ -21,6 +22,7 @@ pub mod reseau;
 pub mod sauvegardes;
 pub mod statique;
 pub mod tls;
+pub mod web;
 pub mod ws;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};

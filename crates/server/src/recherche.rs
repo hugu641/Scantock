@@ -14,6 +14,9 @@ pub struct Suggestion {
     pub description: String,
     pub marque: String,
     pub source: String,
+    /// Adresse d'une photo du produit, si la base en a une.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 /// Un code-barres du commerce : 6 à 14 chiffres (EAN-8, UPC-A, EAN-13, GTIN-14).
@@ -53,11 +56,16 @@ pub fn lire_open_facts(v: &Value, source: &str) -> Option<Suggestion> {
             morceaux.push(t);
         }
     }
+    let image = ["image_front_url", "image_url"]
+        .iter()
+        .map(|c| texte(p, c))
+        .find(|u| u.starts_with("https://"));
     Some(Suggestion {
         nom,
         description: morceaux.join(" · "),
         marque,
         source: source.into(),
+        image,
     })
 }
 
@@ -73,6 +81,12 @@ pub fn lire_upcitemdb(v: &Value) -> Option<Suggestion> {
         description: texte(i, "description"),
         marque: texte(i, "brand"),
         source: "UPCitemdb".into(),
+        image: i["images"].as_array().and_then(|l| {
+            l.iter()
+                .filter_map(|u| u.as_str())
+                .find(|u| u.starts_with("https://"))
+                .map(String::from)
+        }),
     })
 }
 
@@ -97,7 +111,7 @@ pub async fn chercher(code: &str) -> Option<Suggestion> {
     // Les trois bases « Open * Facts » sont interrogées en parallèle.
     let champs = "status,product";
     let url = |hote: &str| {
-        format!("https://{hote}/api/v2/product/{code}.json?fields={champs},product_name,product_name_fr,brands,generic_name,generic_name_fr,quantity")
+        format!("https://{hote}/api/v2/product/{code}.json?fields={champs},product_name,product_name_fr,brands,generic_name,generic_name_fr,quantity,image_front_url,image_url")
     };
     let (ua, ub, uc) = (
         url("world.openproductsfacts.org"),
