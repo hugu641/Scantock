@@ -31,6 +31,12 @@ pub const CLES_REGLAGES: &[&str] = &[
     "smtp_utilisateur",
     "smtp_mot_de_passe",
     "smtp_expediteur",
+    // Assistant IA (clé personnelle, service compatible OpenAI).
+    "ia_url",
+    "ia_modele",
+    "ia_cle",
+    // « 0 » : désactive la recherche d'un code-barres inconnu sur Internet.
+    "recherche_code",
 ];
 
 impl Base {

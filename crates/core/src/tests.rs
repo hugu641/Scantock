@@ -557,3 +557,15 @@ async fn previsions_de_consommation() {
     assert_eq!(l.niveau, crate::previsions::Niveau::Ok);
     assert_eq!(l.a_racheter, 0.0);
 }
+
+#[tokio::test]
+async fn les_reglages_de_l_assistant_ia_sont_acceptes() {
+    let b = base().await;
+    let mut v = std::collections::BTreeMap::new();
+    v.insert("ia_url".to_string(), "https://exemple.fr/v1".to_string());
+    v.insert("ia_modele".to_string(), "mon-modele".to_string());
+    v.insert("ia_cle".to_string(), "secret".to_string());
+    v.insert("recherche_code".to_string(), "0".to_string());
+    b.modifier_reglages(&v).await.unwrap();
+    assert_eq!(b.reglages().await.unwrap()["ia_modele"], "mon-modele");
+}
