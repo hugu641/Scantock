@@ -7,7 +7,6 @@ import { bus, chargerReferentiels, etat, fermerSession, peut } from "../etat";
 import { dateHeure, t } from "../i18n";
 import type { Parametres } from "../main";
 import { allerA } from "../navigation";
-import { sectionSuggestions } from "../suggestions";
 import { lancerTutoriel, ouvrirGuidePdf } from "../tutoriel";
 import { estMobileTauri, estTauri, natif, ouvrirExterne } from "../plateforme";
 import { activerPush, desactiverPush, etatPush, pushPossible, testerPush } from "../notifications-push";
@@ -692,11 +691,39 @@ function sectionSauvegarde(): HTMLElement {
       setTimeout(() => window.location.reload(), 1500);
     });
   });
+  const auto = h("div", { class: "sauvegardes-auto" });
+  void api<{ nom: string; date: string; octets: number }[]>("GET", "/sauvegardes")
+    .then((liste) => {
+      remplacer(
+        auto,
+        h("h3", null, t("reglages.sauvegardes_auto")),
+        h("p", { class: "discret petit" }, t("reglages.sauvegardes_auto_aide")),
+        liste.length
+          ? liste.map((b) => {
+              const bouton = h("button", { class: "btn btn-petit btn-danger", type: "button" }, t("reglages.restaurer_celle_ci"));
+              bouton.addEventListener("click", async () => {
+                const jour = new Date(`${b.date}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+                if (!(await confirmer(t("reglages.restaurer_confirmer", { nom: jour }), t("reglages.restaurer"), true))) return;
+                await occupe(bouton, async () => {
+                  await api("POST", `/sauvegardes/${encodeURIComponent(b.nom)}/restaurer`);
+                  toast(t("reglages.restauration_ok"), "succes", 6000);
+                  fermerSession();
+                  setTimeout(() => window.location.reload(), 1500);
+                });
+              });
+              const jour = new Date(`${b.date}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+              return h("div", { class: "ligne wrap" }, h("span", null, `${jour} · ${Math.max(1, Math.round(b.octets / 1024))} Ko`), bouton);
+            })
+          : h("p", { class: "discret petit" }, t("reglages.sauvegardes_auto_aucune")),
+      );
+    })
+    .catch(() => undefined);
   return section(
     t("reglages.sauvegarde"),
     "serveur",
     h("p", { class: "discret petit" }, t("reglages.sauvegarde_aide")),
     h("div", { class: "ligne wrap" }, sauver, restaurer, fichier),
+    auto,
   );
 }
 
@@ -918,7 +945,6 @@ export function pageReglages(conteneur: HTMLElement, _p: Parametres): void {
         peut("admin") ? sectionSauvegarde() : null,
         peut("admin") && !estTauri ? sectionMisesAJour() : null,
         estTauri ? sectionApplication() : null,
-        sectionSuggestions(),
         sectionAPropos(),
       ),
     ),

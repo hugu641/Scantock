@@ -14,7 +14,6 @@ pub mod postes;
 pub mod previsions;
 pub mod produits;
 pub mod referentiels;
-pub mod suggestions;
 pub mod utilisateurs;
 
 pub use base::Base;

@@ -2638,18 +2638,6 @@ pre.exemple {
 .separateur-nom { display: flex; align-items: center; gap: 1.5mm; font-size: 12pt; font-weight: 800; line-height: 1.1; }
 .separateur-nom .pastille-categorie { width: 3.5mm; height: 3.5mm; }
 
-/* ------------------------------------------------------------ Suggestions */
-.formulaire-suggestion textarea { width: 100%; resize: vertical; }
-.merci-suggestion .gros { font-size: 1.15rem; font-weight: 700; }
-.liste-suggestions { display: flex; flex-direction: column; gap: .6rem; margin-top: .75rem; max-height: 32rem; overflow-y: auto; }
-.suggestion { border: 1px solid var(--bordure); border-radius: var(--rayon-petit); padding: .6rem .75rem; display: flex; flex-direction: column; gap: .3rem; }
-.suggestion.statut-faite, .suggestion.statut-refusee { opacity: .7; }
-.suggestion-tete { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.suggestion-tete strong { flex: 1; min-width: 10rem; }
-.suggestion-texte { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.suggestion-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.suggestion-actions .choix-statut { width: auto; min-width: 11rem; }
-.suggestion-actions .btn-icone { margin-left: auto; }
 .badge-statut { font-size: .78rem; font-weight: 700; padding: .15rem .55rem; border-radius: 999px; background: var(--primaire-clair); color: var(--primaire-fonce); white-space: nowrap; }
 .badge-statut.envoyee { background: var(--alerte-clair); color: var(--alerte); }
 .badge-statut.faite { background: var(--entree-clair); color: var(--entree); }

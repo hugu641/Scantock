@@ -1,6 +1,5 @@
 // Point d'entrée de l'interface Scantock (navigateur et application Tauri).
 
-import { ouvrirSuggestion } from "./suggestions";
 import "./styles.css";
 import {
   api,
@@ -197,12 +196,6 @@ function entete(): HTMLElement {
       { class: "btn btn-petit bouton-tuto", type: "button", "data-tuto": "bouton-tuto", title: t("tuto.bouton_titre"), on: { click: () => lancerTutoriel() } },
       icone("aide"),
       h("span", null, t("tuto.bouton")),
-    ),
-    h(
-      "button",
-      { class: "btn btn-petit bouton-tuto bouton-idee", type: "button", title: t("suggestion.bouton_titre"), on: { click: () => ouvrirSuggestion() } },
-      icone("idee"),
-      h("span", null, t("suggestion.bouton")),
     ),
     h("span", { class: "utilisateur-courant", title: etat.utilisateur?.role ?? "" }, etat.utilisateur?.nom ?? ""),
   );

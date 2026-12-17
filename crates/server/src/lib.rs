@@ -18,6 +18,7 @@ pub mod maj;
 pub mod push;
 pub mod recherche;
 pub mod reseau;
+pub mod sauvegardes;
 pub mod statique;
 pub mod tls;
 pub mod ws;
@@ -315,11 +316,14 @@ pub async fn demarrer(config: Config) -> Result<Serveur> {
     // Purge périodique des sessions expirées.
     // (tâche interrompue par `Serveur::arreter`).
     let base_purge = etat.base.clone();
+    let donnees_purge = etat.dossier_donnees.clone();
     let purge = tokio::spawn(async move {
         let mut intervalle = tokio::time::interval(Duration::from_secs(3600));
         loop {
             intervalle.tick().await;
             let _ = base_purge.purger_sessions().await;
+            // Sauvegarde quotidienne (jours ouvrés), vérifiée toutes les heures.
+            sauvegardes::sauvegarde_du_jour(&base_purge, &donnees_purge).await;
         }
     });
 

@@ -184,11 +184,6 @@ pub fn routes() -> Router<Etat> {
             put(modifier_utilisateur).delete(supprimer_utilisateur),
         )
         // Postes de scan : liens permanents à imprimer en QR code
-        .route("/suggestions", get(suggestions).post(creer_suggestion))
-        .route(
-            "/suggestions/{id}",
-            put(statut_suggestion).delete(supprimer_suggestion),
-        )
         .route("/postes-scan", get(postes_scan).post(creer_poste_scan))
         .route("/postes-scan/{id}", delete(supprimer_poste_scan))
         .route("/postes-scan/{id}/renouveler", post(renouveler_poste_scan))
@@ -221,6 +216,11 @@ pub fn routes() -> Router<Etat> {
             post(crate::import_assistant::appliquer),
         )
         .route("/backup", get(sauvegarde))
+        .route("/sauvegardes", get(liste_sauvegardes))
+        .route(
+            "/sauvegardes/{nom}/restaurer",
+            post(restaurer_sauvegarde_auto),
+        )
         .route("/restore", post(restauration))
         .fallback(route_inconnue)
 }
@@ -1117,6 +1117,51 @@ async fn sauvegarde(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Respons
     ))
 }
 
+/// Sauvegardes automatiques disponibles (administrateur).
+async fn liste_sauvegardes(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    Ok(Json(json!(crate::sauvegardes::lister(
+        &etat.dossier_donnees
+    ))))
+}
+
+/// Remet la base dans l'état d'une sauvegarde automatique. L'état actuel est d'abord
+/// gardé dans `avant-restauration.db`, pour pouvoir revenir en arrière.
+async fn restaurer_sauvegarde_auto(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(nom): PathFr<String>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    if !crate::sauvegardes::nom_valide(&nom) {
+        return Err(ApiErreur::invalide("Nom de sauvegarde invalide"));
+    }
+    let dir = crate::sauvegardes::dossier(&etat.dossier_donnees);
+    let source = dir.join(&nom);
+    if !source.is_file() {
+        return Err(ApiErreur::new(
+            StatusCode::NOT_FOUND,
+            "introuvable",
+            "Cette sauvegarde n'existe plus",
+        ));
+    }
+    let filet = dir.join("avant-restauration.db");
+    let _ = tokio::fs::remove_file(&filet).await;
+    etat.base.sauvegarder(&filet).await?;
+    // On restaure depuis une copie : le fichier de la sauvegarde reste intact.
+    let temp = tempfile::Builder::new()
+        .prefix("restauration-")
+        .suffix(".db")
+        .tempfile_in(&etat.dossier_donnees)?;
+    tokio::fs::copy(&source, temp.path()).await?;
+    etat.base.restaurer(temp.path()).await?;
+    etat.recharger_postes().await?;
+    etat.diffuser(Evenement::Recharger);
+    Ok(Json(
+        json!({ "message": "Restauration terminée, reconnectez-vous" }),
+    ))
+}
+
 async fn restauration(
     State(etat): State<Etat>,
     auth: Auth,
@@ -1489,63 +1534,6 @@ async fn supprimer_poste_scan(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ------------------------------------------------------------ Suggestions
-
-/// L'administrateur voit toutes les suggestions ; les autres, seulement les leurs.
-async fn suggestions(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
-    let moi = auth.exiger(Role::Lecture)?;
-    let filtre = (moi.role < Role::Admin).then_some(moi.id);
-    Ok(Json(json!(etat.base.suggestions(filtre).await?)))
-}
-
-#[derive(Deserialize)]
-struct NouvelleSuggestion {
-    genre: String,
-    titre: String,
-    #[serde(default)]
-    description: String,
-}
-
-async fn creer_suggestion(
-    State(etat): State<Etat>,
-    auth: Auth,
-    JsonFr(d): JsonFr<NouvelleSuggestion>,
-) -> ApiResultat<(StatusCode, Json<Value>)> {
-    let moi = auth.exiger(Role::Lecture)?;
-    let s = etat
-        .base
-        .creer_suggestion(&d.genre, &d.titre, &d.description, moi.id)
-        .await?;
-    // Prévient le développeur sur son espace dev (ntfy / Discord), si configuré.
-    if crate::alertes::dev_configure() {
-        let genre = match s.genre.as_str() {
-            "probleme" => "🐞 Problème",
-            "amelioration" => "✨ Amélioration",
-            _ => "💡 Idée",
-        };
-        let entreprise = etat
-            .base
-            .reglages()
-            .await
-            .ok()
-            .and_then(|r| r.get("nom_entreprise").map(|n| n.trim().to_string()))
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Scantock".to_string());
-        let titre = format!("{genre} — {}", s.titre);
-        let mut message = format!("De : {} ({})", s.auteur, entreprise);
-        if !s.description.is_empty() {
-            message.push_str(&format!("\n\n{}", s.description));
-        }
-        crate::alertes::notifier_developpeur(titre, message);
-    }
-    Ok((StatusCode::CREATED, Json(json!(s))))
-}
-
-#[derive(Deserialize)]
-struct StatutSuggestion {
-    statut: String,
-}
-
 /// Dernière release publiée (pour le popup de mise à jour de l'application). Public
 /// et mis en cache : l'application interroge GitHub via le serveur (sa CSP ne lui
 /// permet pas d'appeler GitHub directement).
@@ -1554,32 +1542,6 @@ async fn derniere_release() -> Json<Value> {
         Ok(r) => Json(json!({ "release": r })),
         Err(e) => Json(json!({ "release": null, "erreur": e })),
     }
-}
-
-async fn statut_suggestion(
-    State(etat): State<Etat>,
-    auth: Auth,
-    PathFr(id): PathFr<i64>,
-    JsonFr(d): JsonFr<StatutSuggestion>,
-) -> ApiResultat<Json<Value>> {
-    auth.exiger(Role::Admin)?;
-    Ok(Json(json!(
-        etat.base.statut_suggestion(id, &d.statut).await?
-    )))
-}
-
-async fn supprimer_suggestion(
-    State(etat): State<Etat>,
-    auth: Auth,
-    PathFr(id): PathFr<i64>,
-) -> ApiResultat<StatusCode> {
-    let moi = auth.exiger(Role::Lecture)?;
-    // Chacun peut retirer sa propre suggestion ; l'administrateur, toutes.
-    if moi.role < Role::Admin && etat.base.suggestion(id).await?.auteur_id != Some(moi.id) {
-        auth.exiger(Role::Admin)?;
-    }
-    etat.base.supprimer_suggestion(id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ------------------------------------------------------------ Mises à jour

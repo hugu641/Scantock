@@ -83,74 +83,6 @@ async fn envoyer_ntfy(
     }
 }
 
-/// Envoie un message sur un salon Discord (webhook). Le webhook est lui-même le secret.
-async fn envoyer_discord(webhook: &str, titre: &str, message: &str) -> Result<(), String> {
-    let webhook = webhook.trim();
-    if !webhook.starts_with("https://") || !webhook.contains("/webhooks/") {
-        return Err("Adresse de webhook Discord invalide".to_string());
-    }
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-    // Discord limite un message à 2000 caractères.
-    let mut contenu = format!("**{titre}**\n{message}");
-    if contenu.chars().count() > 1990 {
-        contenu = contenu.chars().take(1990).collect::<String>() + "…";
-    }
-    let rep = client
-        .post(webhook)
-        .json(&json!({ "username": "Scantock", "content": contenu }))
-        .send()
-        .await
-        .map_err(|e| format!("Discord injoignable : {e}"))?;
-    if rep.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("Discord a répondu {}", rep.status()))
-    }
-}
-
-/// Lit une variable d'environnement non vide.
-fn env_non_vide(cle: &str) -> Option<String> {
-    std::env::var(cle)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-}
-
-/// Vrai si un canal de notification du développeur est configuré (ntfy ou Discord).
-pub fn dev_configure() -> bool {
-    env_non_vide("SCANTOCK_DEV_NTFY").is_some() || env_non_vide("SCANTOCK_DEV_DISCORD").is_some()
-}
-
-/// Prévient le développeur de Scantock, sur son espace dev commun à tous les
-/// serveurs (ntfy et/ou Discord configurés par variables d'environnement).
-///
-/// À la différence des alertes de stock, ces canaux ne sont pas dans les réglages :
-/// ils sont fixés par l'hébergeur (le développeur) et invisibles pour les
-/// utilisateurs de chaque installation. Le jeton ntfy (ou l'URL du webhook
-/// Discord) sert de mot de passe : seul le développeur lit son espace.
-pub fn notifier_developpeur(titre: String, message: String) {
-    if !dev_configure() {
-        return;
-    }
-    tokio::spawn(async move {
-        if let Some(url) = env_non_vide("SCANTOCK_DEV_NTFY") {
-            let jeton = env_non_vide("SCANTOCK_DEV_NTFY_JETON");
-            if let Err(e) = envoyer_ntfy(&url, jeton.as_deref(), &titre, &message, false).await {
-                tracing::warn!("notification dev ntfy non envoyée : {e}");
-            }
-        }
-        if let Some(webhook) = env_non_vide("SCANTOCK_DEV_DISCORD") {
-            if let Err(e) = envoyer_discord(&webhook, &titre, &message).await {
-                tracing::warn!("notification dev Discord non envoyée : {e}");
-            }
-        }
-    });
-}
-
 /// Envoie un e-mail à tous les destinataires configurés.
 async fn envoyer_email(
     r: &BTreeMap<String, String>,
@@ -272,22 +204,4 @@ pub fn alerter_stock_bas(base: Base, p: Produit) {
         message.push_str(&format!("\nCode : {}", p.code));
         envoyer(&base, &titre, &message, rupture).await;
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn discord_refuse_une_url_invalide() {
-        // Pas de requête réseau : ces adresses sont rejetées avant l'envoi.
-        assert!(envoyer_discord("http://x/webhooks/y", "t", "m")
-            .await
-            .is_err());
-        assert!(
-            envoyer_discord("https://exemple.fr/pas-un-webhook", "t", "m")
-                .await
-                .is_err()
-        );
-    }
 }

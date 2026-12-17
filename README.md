@@ -32,7 +32,6 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 📱 **Le téléphone comme douchette pour le PC** : sur PC, « Scanner un article » affiche un QR code ; scannez-le avec le téléphone, puis chaque article scanné par le téléphone arrive sur le PC avec un bip (sans application à installer).
 - 🏷️ **Postes de scan à QR permanent** : imprimez une affiche avec un QR code qui ne change jamais et collez-la près du stock. N'importe quel téléphone la scanne, scanne l'article, puis *Ajouter* ou *Retirer* — sans PC, sans code PIN (*Réglages › Postes de scan*). Possibilité d'un **QR par catégorie** : le scanner affiche la liste des articles de la catégorie, pratique quand il y a beaucoup de variantes.
 - 🎓 **Visite guidée interactive** au premier lancement de chaque nouveau compte (bouton *Tuto* pour la revoir) et **[guide d'utilisation PDF](frontend/public/guide-scantock.pdf)** à imprimer, aussi disponible dans *Réglages › À propos*.
-- 💡 **Idées pour le développeur** : le bouton *Idée* (en haut de l'écran) permet à chacun de proposer une fonction, une amélioration ou de signaler un problème. Le développeur en est prévenu directement (ntfy / Discord), et l'administrateur les retrouve dans *Réglages › Suggestions* pour suivre leur avancement.
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
@@ -293,12 +292,7 @@ Toutes les options s'utilisent en argument ou en variable d'environnement :
 | `--tls-key` | `SCANTOCK_TLS_KEY` | — | Clé privée PEM correspondante |
 | `--no-mdns` | `SCANTOCK_NO_MDNS` | — | Désactive l'annonce sur le réseau local |
 | `--url-publique` | `SCANTOCK_URL_PUBLIQUE` | — | Adresse(s) affichée(s) dans le QR de connexion |
-| — | `SCANTOCK_DEV_NTFY` | — | Espace dev : sujet ntfy recevant les suggestions (ex. `https://ntfy.sh/scantock-dev-xxx`) |
-| — | `SCANTOCK_DEV_NTFY_JETON` | — | Jeton ntfy protégeant l'envoi vers l'espace dev |
-| — | `SCANTOCK_DEV_DISCORD` | — | Espace dev : URL de webhook Discord recevant les suggestions |
 | — | `RUST_LOG` | `info` | Niveau de journalisation |
-
-**Recevoir les suggestions (pour le développeur)** : quand un utilisateur envoie une idée ou signale un problème (bouton *Idée*), le serveur peut vous prévenir directement sur **ntfy** ou **Discord**, en plus de l'enregistrer dans *Réglages › Suggestions*. Renseignez `SCANTOCK_DEV_NTFY` (+ `SCANTOCK_DEV_NTFY_JETON`) et/ou `SCANTOCK_DEV_DISCORD` dans le fichier `.env` — la même valeur sur tous vos serveurs. Ces adresses ne sont **pas** dans les réglages : les utilisateurs ne les voient pas, et votre jeton ntfy (ou l'URL du webhook Discord) sert de mot de passe. La notification indique le type (💡/✨/🐞), le titre, l'auteur et le nom de l'entreprise, pour savoir de quel serveur elle vient.
 
 Contenu du dossier de données :
 
@@ -311,6 +305,7 @@ data/
 
 ## 💾 Sauvegarde et restauration
 
+- **Automatique** : une copie de la base est faite chaque jour du lundi au vendredi dans `data/sauvegardes/`, conservée 2 semaines puis supprimée. *Réglages › Sauvegarde* permet de restaurer une de ces copies (l'état actuel est gardé dans `avant-restauration.db`).
 - **En un clic** : *Réglages › Sauvegarde › Télécharger une sauvegarde* produit un fichier `.db` cohérent (même pendant l'utilisation). *Restaurer* remplace toutes les données ; les appareils doivent ensuite se reconnecter.
 - **En ligne de commande** : `curl -H "Authorization: Bearer <jeton>" https://<serveur>:8443/api/v1/backup -k -o sauvegarde.db`
 - **Sauvegarde complète** : copiez le dossier `data/` (serveur arrêté), qui contient aussi les photos et le certificat.
