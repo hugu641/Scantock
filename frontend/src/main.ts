@@ -40,6 +40,7 @@ import { pageAccueil } from "./pages/accueil";
 import { pageScanner } from "./pages/scanner";
 import { pageStock } from "./pages/stock";
 import { pageManque } from "./pages/manque";
+import { pageConseils } from "./pages/conseils";
 import { pageProduit } from "./pages/produit";
 import { pageHistorique } from "./pages/historique";
 import { pageEtiquettes } from "./pages/etiquettes";
@@ -65,6 +66,7 @@ const PAGES: Record<string, { page: Page; titre: string }> = {
   scanner: { page: pageScanner, titre: "nav.scanner" },
   stock: { page: pageStock, titre: "nav.stock" },
   manque: { page: pageManque, titre: "nav.manque" },
+  conseils: { page: pageConseils, titre: "nav.conseils" },
   produit: { page: pageProduit, titre: "nav.produit" },
   historique: { page: pageHistorique, titre: "nav.historique" },
   etiquettes: { page: pageEtiquettes, titre: "nav.etiquettes" },
@@ -208,6 +210,7 @@ function navigation(): HTMLElement {
     lienNav("", "accueil", t("nav.accueil")),
     lienNav("stock", "stock", t("nav.stock")),
     lienNav("manque", "alerte", t("nav.manque")),
+    lienNav("conseils", "idee", t("nav.conseils")),
     lienNav("scanner", "scanner", t("nav.scanner"), "nav-scanner"),
     lienNav("historique", "historique", t("nav.historique")),
     // Liens supplémentaires visibles dans la barre latérale (grand écran).

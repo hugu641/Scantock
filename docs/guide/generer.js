@@ -147,8 +147,9 @@ async function captures(jeton) {
   await aller(page, "utilisateurs");
   await capturer(page, "utilisateurs");
   await aller(page, "manque", ".manque-resume .manque-chiffre");
-  await page.waitForSelector(".prevision");
   await capturer(page, "manque", ".page");
+  await aller(page, "conseils", ".prevision");
+  await capturer(page, "conseils", ".page");
   await aller(page, "reglages", ".sauvegardes-auto .ligne");
   await capturer(page, "sauvegardes", "section.carte:has(.sauvegardes-auto)");
   await capturer(page, "ia", "section.carte:has-text('Assistant IA')");

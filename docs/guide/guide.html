@@ -74,8 +74,8 @@
     <li><a href="#historique">L'historique</a></li>
     <li><a href="#etiquettes">Les étiquettes</a></li>
     <li><a href="#alertes">Les alertes de stock bas</a></li>
-    <li><a href="#manque">Ce qui manque et les prévisions</a></li>
-    <li><a href="#ia">L'assistant IA (facultatif)</a></li>
+    <li><a href="#manque">Ce qui manque</a></li>
+    <li><a href="#ia">Conseils IA et prévisions</a></li>
     <li><a href="#utilisateurs">Utilisateurs, rôles et accès par emplacement</a></li>
     <li><a href="#application">L'application PC et les notifications</a></li>
     <li><a href="#sauvegardes">Sauvegardes et mises à jour</a></li>
@@ -271,22 +271,24 @@
 </section>
 
 <section id="manque">
-  <h2>12. Ce qui manque et les prévisions</h2>
-  <figure><img src="images/manque.jpg" alt=""><figcaption>La page « En manque » : ruptures, stock bas et prévisions</figcaption></figure>
+  <h2>12. Ce qui manque</h2>
+  <figure><img src="images/manque.jpg" alt=""><figcaption>La page « En manque » : ruptures et stock bas</figcaption></figure>
   <p>L'onglet <span class="chemin">En manque</span> affiche <strong>uniquement les articles en alerte</strong> : en rupture ou sous leur seuil minimum, avec ce qu'il manque pour revenir au seuil. Filtrez par catégorie ou emplacement, puis <span class="bouton">Copier la liste</span> pour la coller dans un message de commande. La liste se met à jour en direct.</p>
-  <h3>Prévisions de consommation</h3>
-  <p>Sous la liste, Scantock regarde vos <strong>sorties des 30 derniers jours</strong> et estime, article par article, <strong>combien de jours il vous reste</strong> et la quantité à racheter pour environ un mois. Les articles à surveiller de près sont classés par urgence.</p>
-  <div class="astuce"><strong>Une estimation</strong>Les prévisions sont calculées sur votre historique : plus vous enregistrez vos sorties, plus elles sont fiables. Un article récent ou rarement utilisé reste peu prévisible.</div>
+  <div class="astuce"><strong>Au seuil minimum</strong>Un article « stock bas » dont la quantité est exactement égale au seuil affiche « Au seuil minimum » : il ne manque rien pour l'instant, mais la prochaine sortie le mettra en rupture.</div>
 </section>
 
 <section id="ia">
-  <h2>13. L'assistant IA (facultatif)</h2>
+  <h2>13. Conseils IA et prévisions</h2>
+  <figure><img src="images/conseils.jpg" alt=""><figcaption>L'onglet « Conseils IA » : conseils de l'assistant et prévisions</figcaption></figure>
+  <h3>Prévisions de consommation</h3>
+  <p>L'onglet <span class="chemin">Conseils IA</span> regarde vos <strong>sorties des 30 derniers jours</strong> et estime, article par article, <strong>combien de jours il vous reste</strong> et la quantité à racheter pour environ un mois. Les articles à surveiller de près sont classés par urgence. Plus vous enregistrez vos sorties, plus c'est fiable.</p>
+  <h3>L'assistant IA (facultatif)</h3>
   <figure class="petite"><img src="images/ia.jpg" alt=""><figcaption>Réglages › Assistant IA</figcaption></figure>
   <p>Si vous le souhaitez, une IA peut lire vos statistiques de sorties et vous conseiller : « tu en sors beaucoup et il n'en reste que peu, pense à en racheter ». Elle utilise <strong>votre propre clé</strong>, gratuite chez plusieurs fournisseurs.</p>
   <ol class="etapes">
     <li>Créez une clé gratuite, par exemple chez <strong>Google Gemini</strong> (aistudio.google.com/apikey) ou <strong>Groq</strong> (console.groq.com/keys).</li>
     <li>Administrateur : <span class="chemin">Réglages › Assistant IA</span>, cliquez sur le fournisseur choisi (l'adresse et le modèle se remplissent), collez la clé, puis <span class="bouton">Enregistrer</span> et <span class="bouton">Tester l'IA</span>.</li>
-    <li>Dans <span class="chemin">En manque</span>, cliquez sur <span class="bouton">Demander conseil à l'IA</span>.</li>
+    <li>Dans <span class="chemin">Conseils IA</span>, cliquez sur <span class="bouton">Demander conseil à l'IA</span> : la dernière analyse reste affichée avec sa date.</li>
   </ol>
   <div class="attention"><strong>Confidentialité</strong>Seules des statistiques sont envoyées au fournisseur d'IA (nom de l'article, stock, seuil, consommation par jour) : jamais les noms des utilisateurs ni vos réglages. Tant que rien n'est configuré, aucune donnée ne part. Les offres gratuites et les noms de modèles évoluent : si le test échoue, changez le champ « Modèle ».</div>
 </section>

@@ -4,7 +4,7 @@
 import { api, requete } from "../api";
 import { carteProduit, chargement, vide } from "../composants";
 import { differer, h, liste, remplacer, toast, toastErreur } from "../dom";
-import { bus, etat, peut } from "../etat";
+import { bus, etat } from "../etat";
 import { t } from "../i18n";
 import type { Parametres } from "../main";
 import type { Produit } from "../types";
@@ -14,20 +14,14 @@ function manquant(p: Produit): number {
   return Math.max(0, Math.round((p.seuil_min - p.quantite) * 1000) / 1000);
 }
 
-function nombre(n: number): string {
-  return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 3 }).format(n);
+/** « Il manque 3 pièces », ou « Au seuil minimum » quand il ne manque rien pour l'atteindre. */
+function texteManque(p: Produit): string {
+  const n = manquant(p);
+  return n > 0 ? t("manque.il_manque", { n: nombre(n), unite: p.unite }) : t("manque.au_seuil", { seuil: `${nombre(p.seuil_min)} ${p.unite}`.trim() });
 }
 
-interface Prevision {
-  produit_id: number;
-  nom: string;
-  unite: string;
-  emplacement_nom: string | null;
-  quantite: number;
-  par_jour: number;
-  jours_restants: number | null;
-  a_racheter: number;
-  niveau: "rupture" | "urgent" | "bientot" | "ok";
+function nombre(n: number): string {
+  return new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 3 }).format(n);
 }
 
 export function pageManque(conteneur: HTMLElement, params: Parametres): () => void {
@@ -47,60 +41,6 @@ export function pageManque(conteneur: HTMLElement, params: Parametres): () => vo
   );
   const resume = h("div", { class: "manque-resume" });
   const resultats = h("div", { class: "liste-produits" });
-  const previsions = h("div", { class: "previsions" });
-  const conseils = h("div", { class: "conseils-ia", hidden: true });
-  const boutonIa = h("button", { class: "btn", type: "button" }, t("ia.demander"));
-  boutonIa.addEventListener("click", async () => {
-    boutonIa.setAttribute("disabled", "");
-    conseils.hidden = false;
-    conseils.className = "conseils-ia attente";
-    conseils.textContent = t("ia.reflexion");
-    try {
-      const r = await api<{ conseils: string }>("POST", "/ia/conseils");
-      conseils.className = "conseils-ia";
-      conseils.textContent = r.conseils;
-    } catch (e) {
-      conseils.className = "conseils-ia erreur";
-      conseils.textContent = e instanceof Error ? e.message : String(e);
-    } finally {
-      boutonIa.removeAttribute("disabled");
-    }
-  });
-  const chargerPrevisions = async () => {
-    try {
-      const liste = (await api<Prevision[]>("GET", "/previsions")).filter((p) => p.niveau !== "ok" && p.jours_restants !== null);
-      remplacer(
-        previsions,
-        liste.length
-          ? [
-              h("h2", { class: "titre-previsions" }, t("ia.previsions")),
-              h("p", { class: "discret petit" }, t("ia.previsions_aide")),
-              h(
-                "div",
-                { class: "liste-previsions" },
-                liste.slice(0, 15).map((p) =>
-                  h(
-                    "a",
-                    { class: `prevision ${p.niveau}`, href: `#/produit/${p.produit_id}` },
-                    h("strong", null, p.nom),
-                    h(
-                      "span",
-                      { class: "petit" },
-                      p.quantite <= 0
-                        ? t("ia.rupture")
-                        : t("ia.tient", { jours: Math.max(1, Math.round(p.jours_restants ?? 0)), par_jour: nombre(p.par_jour), unite: p.unite }),
-                    ),
-                    p.a_racheter > 0 ? h("span", { class: "petit racheter" }, t("ia.racheter", { n: nombre(p.a_racheter), unite: p.unite })) : null,
-                  ),
-                ),
-              ),
-            ]
-          : null,
-      );
-    } catch {
-      /* les prévisions sont un bonus : pas d'erreur affichée */
-    }
-  };
   const copier = h("button", { class: "btn", type: "button", hidden: true }, t("manque.copier"));
   let derniers: Produit[] = [];
 
@@ -129,9 +69,8 @@ export function pageManque(conteneur: HTMLElement, params: Parametres): () => vo
         resultats,
         produits.map((p) => {
           const carte = carteProduit(p);
-          carte.appendChild(
-            h("div", { class: "manque-quantite" }, t("manque.il_manque", { n: nombre(manquant(p)), unite: p.unite })),
-          );
+          carte.classList.add("carte-manque");
+          carte.appendChild(h("div", { class: "manque-quantite" }, texteManque(p)));
           return carte;
         }),
       );
@@ -154,7 +93,7 @@ export function pageManque(conteneur: HTMLElement, params: Parametres): () => vo
   });
   copier.addEventListener("click", () => {
     const texte = derniers
-      .map((p) => `- ${p.nom} : ${t("manque.il_manque", { n: nombre(manquant(p)), unite: p.unite })} (${nombre(p.quantite)} / ${nombre(p.seuil_min)})${p.emplacement_nom ? ` [${p.emplacement_nom}]` : ""}`)
+      .map((p) => `- ${p.nom} : ${texteManque(p)} (${nombre(p.quantite)} / ${nombre(p.seuil_min)})${p.emplacement_nom ? ` [${p.emplacement_nom}]` : ""}`)
       .join("\n");
     void navigator.clipboard?.writeText(`${t("manque.titre_liste")}\n${texte}`).then(
       () => toast(t("manque.copie"), "succes"),
@@ -171,19 +110,14 @@ export function pageManque(conteneur: HTMLElement, params: Parametres): () => vo
       resume,
       h("div", { class: "filtres" }, categorie, emplacement),
       resultats,
-      previsions,
-      peut("utilisateur") ? h("div", { class: "actions" }, boutonIa) : null,
-      conseils,
     ),
   );
   chargement(resultats);
   void charger();
-  void chargerPrevisions();
 
   const recharger = differer(() => {
     void charger();
-    void chargerPrevisions();
-  }, 300);
+    }, 300);
   const desabonnements = [
     bus.on("ws:produit", recharger),
     bus.on("ws:produit_supprime", recharger),

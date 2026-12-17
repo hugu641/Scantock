@@ -1124,7 +1124,7 @@ summary {
 
 @media (min-width: 760px) {
   .liste-produits:not(.compacte) {
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   }
 }
 
@@ -2818,10 +2818,25 @@ pre.exemple {
   opacity: 0.8;
 }
 
+/* La mention « Il manque… » passe sur sa propre ligne : le nom de l'article garde sa place. */
+.carte-manque {
+  flex-wrap: wrap;
+}
+
 .manque-quantite {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
+  padding-left: calc(52px + 0.75rem);
   font-weight: 600;
   color: #b45309;
+}
+
+.carte-produit .pastille {
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.conseils-texte {
+  white-space: pre-wrap;
 }
 
 /* Accès limité par emplacement (formulaire utilisateur) */
@@ -2909,4 +2924,9 @@ pre.exemple {
 
 .suggestion-code[hidden] {
   display: none;
+}
+
+.carte-manque .carte-produit-nom {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
