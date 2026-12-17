@@ -523,6 +523,7 @@ fn fenetre_coin(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(desktop)]
 fn encoder(texte: &str) -> String {
     let mut sortie = String::new();
     for o in texte.bytes() {
