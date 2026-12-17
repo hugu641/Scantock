@@ -4,16 +4,61 @@
     <meta charset="utf-8" />
     <title>Scantock</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: system-ui, "Segoe UI", sans-serif; }
-      button { width: 100%; height: 100%; border: 0; border-radius: 12px; background: #f59e0b; color: #1f2937; cursor: pointer; display: grid; place-items: center; position: relative; }
-      svg { width: 30px; height: 30px; }
-      i { position: absolute; top: 2px; right: 4px; font-style: normal; font-size: 12px; font-weight: 700; background: #dc2626; color: #fff; border-radius: 9px; min-width: 18px; padding: 0 4px; line-height: 18px; }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; height: 100%; overflow: hidden; background: transparent;
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        user-select: none; -webkit-user-select: none;
+      }
+      body { display: grid; place-items: center; }
+      button {
+        --c1: #f59e0b;
+        --c2: #ea580c;
+        position: relative;
+        width: 52px; height: 52px; border: 0; border-radius: 16px; cursor: pointer;
+        color: #fff;
+        background: linear-gradient(145deg, var(--c1), var(--c2));
+        box-shadow: 0 6px 16px rgb(234 88 12 / 40%), 0 1px 3px rgb(0 0 0 / 25%), inset 0 1px 0 rgb(255 255 255 / 30%);
+        display: grid; place-items: center;
+        transition: transform 0.15s ease;
+        animation: arrivee 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+      }
+      button.rupture {
+        --c1: #f87171;
+        --c2: #dc2626;
+        box-shadow: 0 6px 16px rgb(220 38 38 / 45%), 0 1px 3px rgb(0 0 0 / 25%), inset 0 1px 0 rgb(255 255 255 / 30%);
+      }
+      button:hover { transform: translateY(-2px) scale(1.04); }
+      button:active { transform: scale(0.97); }
+      /* Halo discret toutes les quelques secondes pour attirer l'œil sans gêner. */
+      button::after {
+        content: ""; position: absolute; inset: 0; border-radius: inherit;
+        box-shadow: 0 0 0 0 var(--c2);
+        animation: halo 3.2s ease-out infinite;
+      }
+      svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 20%)); }
+      .compte {
+        position: absolute; top: -6px; right: -6px;
+        min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+        background: #fff; color: #b91c1c;
+        font-size: 12px; font-weight: 800; line-height: 22px; text-align: center;
+        box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+        font-variant-numeric: tabular-nums;
+      }
+      @keyframes arrivee { from { transform: scale(0.4); opacity: 0; } }
+      @keyframes halo {
+        0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c2) 55%, transparent); }
+        60%, 100% { box-shadow: 0 0 0 12px transparent; }
+      }
     </style>
   </head>
   <body>
-    <button id="b" title="Articles en manque" aria-label="Articles en manque">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>
-      <i id="n"></i>
+    <button id="b" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+        <path d="M12 9v4M12 17h.01" />
+      </svg>
+      <span class="compte" id="n"></span>
     </button>
     <script src="pastille.js"></script>
   </body>

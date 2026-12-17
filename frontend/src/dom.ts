@@ -108,6 +108,8 @@ const ICONES: Record<string, string> = {
   verrou: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
   rafale: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
   idee: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
+  ok: '<path d="M20 6 9 17l-5-5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   aide: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
 };
 
@@ -135,18 +137,75 @@ export function icone(nom: string, classe = "icone"): SVGSVGElement {
 
 let zoneToasts: HTMLElement | null = null;
 
-/** Affiche une notification éphémère. */
-export function toast(message: string, type: "info" | "succes" | "erreur" = "info", duree = 3500): void {
+export type TypeToast = "info" | "succes" | "erreur" | "alerte";
+
+export interface OptionsToast {
+  /** Titre en gras au-dessus du message. */
+  titre?: string;
+  /** Bouton d'action (ex. « Voir »). */
+  action?: { libelle: string; surClic: () => void };
+}
+
+const ICONE_TOAST: Record<TypeToast, string> = { info: "info", succes: "ok", erreur: "alerte", alerte: "alerte" };
+/** Nombre maximal de notifications empilées à l'écran. */
+const TOASTS_MAX = 4;
+
+/**
+ * Affiche une notification éphémère : icône, titre facultatif, message, bouton d'action
+ * facultatif et croix de fermeture. Elle se ferme seule ; le compte à rebours s'arrête
+ * tant que la souris est dessus.
+ */
+export function toast(message: string, type: TypeToast = "info", duree = 3500, options: OptionsToast = {}): void {
   if (!zoneToasts) {
     zoneToasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
     document.body.appendChild(zoneToasts);
   }
-  const el = h("div", { class: `toast toast-${type}` }, message);
-  zoneToasts.appendChild(el);
-  setTimeout(() => {
+  let ferme = false;
+  const fermer = () => {
+    if (ferme) return;
+    ferme = true;
     el.classList.add("sortie");
-    setTimeout(() => el.remove(), 300);
-  }, duree);
+    setTimeout(() => el.remove(), 250);
+  };
+  const barre = h("div", { class: "toast-barre" });
+  barre.style.animationDuration = `${duree}ms`;
+  barre.addEventListener("animationend", fermer);
+  const el = h(
+    "div",
+    { class: `toast toast-${type}`, role: type === "erreur" ? "alert" : "status" },
+    h("span", { class: "toast-icone" }, icone(ICONE_TOAST[type])),
+    h(
+      "div",
+      { class: "toast-textes" },
+      options.titre ? h("strong", { class: "toast-titre" }, options.titre) : null,
+      h("span", { class: "toast-message" }, message),
+    ),
+    options.action
+      ? h(
+          "button",
+          {
+            class: "toast-action",
+            type: "button",
+            on: {
+              click: () => {
+                options.action?.surClic();
+                fermer();
+              },
+            },
+          },
+          options.action.libelle,
+        )
+      : null,
+    h("button", { class: "toast-fermer", type: "button", "aria-label": t("commun.fermer"), on: { click: fermer } }, icone("fermer")),
+    barre,
+  );
+  zoneToasts.appendChild(el);
+  // Trop de notifications : on retire les plus anciennes.
+  const toutes = Array.from(zoneToasts.querySelectorAll<HTMLElement>(".toast:not(.sortie)"));
+  for (const vieux of toutes.slice(0, Math.max(0, toutes.length - TOASTS_MAX))) {
+    vieux.classList.add("sortie");
+    setTimeout(() => vieux.remove(), 250);
+  }
 }
 
 /** Affiche une erreur (objet Error ou texte). */

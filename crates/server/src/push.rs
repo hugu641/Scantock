@@ -150,23 +150,27 @@ pub fn alerter(base: Base, p: Produit) {
         };
         let rupture = p.quantite <= 0.0;
         let titre = if rupture {
-            format!("Rupture : {}", p.nom)
+            format!("Rupture de stock · {}", p.nom)
         } else {
-            format!("Stock bas : {}", p.nom)
+            format!("Stock bas · {}", p.nom)
         };
-        let mut corps = format!(
-            "Il reste {} {} (seuil : {}).",
-            nombre(p.quantite),
-            p.unite,
-            nombre(p.seuil_min)
-        );
+        let mut corps = if rupture {
+            "Plus rien en stock".to_string()
+        } else {
+            format!(
+                "Plus que {} {} (seuil {})",
+                nombre(p.quantite),
+                p.unite,
+                nombre(p.seuil_min)
+            )
+        };
         if let Some(e) = &p.emplacement_nom {
-            corps.push_str(&format!(" Emplacement : {e}."));
+            corps.push_str(&format!(" · {e}"));
         }
         envoyer_a(
             &base,
             &autorises,
-            json!({ "titre": titre, "corps": corps, "url": format!("#/produit/{}", p.id), "tag": format!("stock-{}", p.id) }),
+            json!({ "titre": titre, "corps": corps, "url": format!("#/produit/{}", p.id), "tag": format!("stock-{}", p.id), "rupture": rupture }),
         )
         .await;
     });

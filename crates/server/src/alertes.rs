@@ -187,21 +187,28 @@ pub fn alerter_stock_bas(base: Base, p: Produit) {
                 .replace('.', ",")
         };
         let titre = if rupture {
-            format!("Rupture de stock : {}", p.nom)
+            format!("Rupture de stock · {}", p.nom)
         } else {
-            format!("Stock bas : {}", p.nom)
+            format!("Stock bas · {}", p.nom)
         };
-        let mut message = format!(
-            "{} : il reste {} {} (seuil d'alerte : {}).",
-            p.nom,
-            nombre(p.quantite),
-            p.unite,
-            nombre(p.seuil_min)
-        );
+        let mut message = if rupture {
+            format!(
+                "📦 Plus rien en stock (seuil : {} {})",
+                nombre(p.seuil_min),
+                p.unite
+            )
+        } else {
+            format!(
+                "📦 Plus que {} {} (seuil : {})",
+                nombre(p.quantite),
+                p.unite,
+                nombre(p.seuil_min)
+            )
+        };
         if let Some(e) = &p.emplacement_nom {
-            message.push_str(&format!("\nEmplacement : {e}"));
+            message.push_str(&format!("\n📍 {e}"));
         }
-        message.push_str(&format!("\nCode : {}", p.code));
+        message.push_str(&format!("\n🏷️ {}", p.code));
         envoyer(&base, &titre, &message, rupture).await;
     });
 }

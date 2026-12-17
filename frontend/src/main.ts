@@ -142,6 +142,7 @@ function menuPlus(): HTMLElement {
   const fermer = () => (panneau.hidden = true);
   remplacer(
     panneau,
+    lienNav("conseils", "idee", t("nav.conseils")),
     lienNav("etiquettes", "etiquette", t("nav.etiquettes")),
     peut("admin") ? lienNav("utilisateurs", "utilisateurs", t("nav.utilisateurs")) : null,
     lienNav("reglages", "reglages", t("nav.reglages")),
@@ -210,7 +211,7 @@ function navigation(): HTMLElement {
     lienNav("", "accueil", t("nav.accueil")),
     lienNav("stock", "stock", t("nav.stock")),
     lienNav("manque", "alerte", t("nav.manque")),
-    lienNav("conseils", "idee", t("nav.conseils")),
+    lienNav("conseils", "idee", t("nav.conseils"), "nav-large"),
     lienNav("scanner", "scanner", t("nav.scanner"), "nav-scanner"),
     lienNav("historique", "historique", t("nav.historique")),
     // Liens supplémentaires visibles dans la barre latérale (grand écran).

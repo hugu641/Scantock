@@ -1,7 +1,7 @@
 {
   "name": "scantock-frontend",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Interface de Scantock (web et application Tauri)",
   "type": "module",
   "scripts": {

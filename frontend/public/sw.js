@@ -4,6 +4,12 @@
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
+/** Vrai si une fenêtre Scantock est au premier plan : elle affiche déjà l'alerte elle-même. */
+async function fenetreAuPremierPlan() {
+  const fenetres = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  return fenetres.some((f) => f.focused && f.visibilityState === "visible");
+}
+
 self.addEventListener("push", (event) => {
   let donnees = {};
   try {
@@ -13,20 +19,34 @@ self.addEventListener("push", (event) => {
   }
   const titre = donnees.titre || "Scantock";
   event.waitUntil(
-    self.registration.showNotification(titre, {
-      body: donnees.corps || "",
-      icon: "./icons/icon-192.png",
-      badge: "./icons/icon-192.png",
-      tag: donnees.tag || undefined,
-      renotify: !!donnees.tag,
-      data: { url: donnees.url || "#/manque" },
-    }),
+    (async () => {
+      if (donnees.tag && (await fenetreAuPremierPlan())) return;
+      await self.registration.showNotification(titre, {
+        body: donnees.corps || "",
+        icon: "./icons/icon-192.png",
+        badge: "./icons/icon-192.png",
+        tag: donnees.tag || undefined,
+        renotify: !!donnees.tag,
+        // Une rupture reste affichée jusqu'à ce qu'on la traite.
+        requireInteraction: !!donnees.rupture,
+        vibrate: donnees.rupture ? [200, 100, 200] : [120],
+        timestamp: Date.now(),
+        actions: donnees.tag
+          ? [
+              { action: "voir", title: "Voir l'article" },
+              { action: "manque", title: "Tout ce qui manque" },
+            ]
+          : [],
+        data: { url: donnees.url || "#/manque" },
+      });
+    })(),
   );
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const adresse = new URL(event.notification.data?.url || "#/manque", self.registration.scope).href;
+  const route = event.action === "manque" ? "#/manque" : event.notification.data?.url || "#/manque";
+  const adresse = new URL(route, self.registration.scope).href;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (fenetres) => {
       for (const f of fenetres) {

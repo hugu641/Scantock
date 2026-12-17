@@ -600,11 +600,11 @@ async fn alerte_ntfy_quand_le_stock_passe_sous_le_seuil() {
     let recues = recues.lock().expect("verrou").clone();
     assert_eq!(recues.len(), 1, "{recues:?}");
     assert_eq!(recues[0]["topic"], "atelier");
-    assert_eq!(recues[0]["title"], "Stock bas : Gants");
+    assert_eq!(recues[0]["title"], "Stock bas · Gants");
     assert!(recues[0]["message"]
         .as_str()
         .unwrap_or("")
-        .contains("il reste 3 pièce"));
+        .contains("Plus que 3 pièce"));
 }
 
 #[tokio::test]

@@ -1,5 +1,4 @@
-// Notifications natives de l'application (Windows / Android) et pop-up de mise à jour.
-// Sans effet dans le navigateur : tout est conditionné à l'application Tauri.
+// Alertes de stock à l'écran (application, PC, téléphone) et pop-up de mise à jour.
 
 import { api } from "./api";
 import { fenetre, h, icone, toast } from "./dom";
@@ -31,6 +30,7 @@ export function definirNotifsRupture(actif: boolean): void {
 }
 
 interface AlerteStock {
+  produit_id?: number;
   nom: string;
   quantite: number;
   seuil: number;
@@ -39,42 +39,91 @@ interface AlerteStock {
 }
 
 let demarre = false;
+const surPc = estTauri && !estAndroid;
 
-/** Démarre les notifications natives et la vérification de mise à jour (une seule fois). */
+/** Alertes récentes regroupées dans une seule fenêtre (PC), par article. */
+const recentes = new Map<number | string, AlerteStock & { quand: number }>();
+/** Durée pendant laquelle une alerte reste dans le regroupement. */
+const DUREE_REGROUPEMENT_MS = 60_000;
+let minuteurAlerte: number | undefined;
+
+/** Texte court d'une alerte : « Plus que 2 pièces (seuil 5) » ou « Plus rien en stock ». */
+function detailAlerte(a: AlerteStock): string {
+  return a.rupture
+    ? t("notif.plus_rien")
+    : t("notif.plus_que", { stock: `${nombre(a.quantite)} ${a.unite}`.trim(), seuil: nombre(a.seuil) });
+}
+
+/** Ouvre l'article concerné (ou la liste des manques). */
+function voirAlerte(a: AlerteStock): void {
+  allerA(a.produit_id ? `produit/${a.produit_id}` : "manque");
+}
+
+/** PC : affiche (ou met à jour) la fenêtre d'alerte Scantock avec toutes les alertes récentes. */
+function afficherFenetreAlerte(): void {
+  const maintenant = Date.now();
+  for (const [cle, a] of recentes) if (maintenant - a.quand > DUREE_REGROUPEMENT_MS) recentes.delete(cle);
+  const liste = Array.from(recentes.values())
+    .sort((x, y) => Number(y.rupture) - Number(x.rupture) || y.quand - x.quand)
+    .map((a) => ({ id: a.produit_id ?? 0, nom: a.nom, quantite: a.quantite, seuil: a.seuil, unite: a.unite, rupture: a.rupture }));
+  if (!liste.length) return;
+  // Hauteur de la carte : une alerte détaillée, ou une liste de 4 lignes au plus.
+  const lignes = Math.min(liste.length, 4);
+  const hauteur = liste.length === 1 ? 176 : 150 + lignes * 30 + (liste.length > 4 ? 20 : 0);
+  void natif.afficherAlerte(JSON.stringify({ alertes: liste }), hauteur).catch(() => undefined);
+}
+
+/**
+ * Alertes de stock à l'écran, sur toutes les plateformes :
+ * - application au premier plan : notification dans l'application (avec « Voir ») ;
+ * - PC en arrière-plan : fenêtre d'alerte Scantock (regroupée si plusieurs arrivent) ;
+ * - Android en arrière-plan : notification du téléphone.
+ */
+function ecouterAlertes(): void {
+  bus.on("ws:alerte_stock", (d) => {
+    if (estTauri && !notifsRuptureActives()) return;
+    const a = d as AlerteStock;
+    const titre = a.rupture ? t("notif.rupture_titre") : t("notif.stock_bas_titre");
+    const auPremierPlan = document.visibilityState === "visible" && document.hasFocus();
+
+    if (auPremierPlan || !estTauri) {
+      toast(`${a.nom} · ${detailAlerte(a)}`, a.rupture ? "erreur" : "alerte", a.rupture ? 9000 : 7000, {
+        titre,
+        action: { libelle: t("notif.voir"), surClic: () => voirAlerte(a) },
+      });
+    }
+    if (!estTauri || auPremierPlan) return;
+
+    if (surPc) {
+      recentes.set(a.produit_id ?? a.nom, { ...a, quand: Date.now() });
+      // Petit délai : plusieurs alertes rapprochées s'affichent dans une seule fenêtre.
+      window.clearTimeout(minuteurAlerte);
+      minuteurAlerte = window.setTimeout(afficherFenetreAlerte, 700);
+    } else {
+      void notifier(titre, `${a.nom} — ${detailAlerte(a)}`);
+    }
+  });
+}
+
+/** Démarre les notifications (et, dans l'application, la vérification de mise à jour). */
 export function demarrerNotificationsApp(): void {
-  if (!estTauri || demarre) return;
+  if (demarre) return;
   demarre = true;
+  ecouterAlertes();
+  if (!estTauri) return;
 
   // On demande la permission dès le démarrage : sur Android 13+ elle doit être
   // accordée avant la première notification.
-  void preparerNotifications();
-
-  bus.on("ws:alerte_stock", (d) => {
-    if (!notifsRuptureActives()) return;
-    const a = d as AlerteStock;
-    const titre = a.rupture ? t("notif.rupture_titre") : t("notif.stock_bas_titre");
-    const corps = a.rupture
-      ? t("notif.rupture_corps", { nom: a.nom })
-      : t("notif.stock_bas_corps", { nom: a.nom, stock: `${nombre(a.quantite)} ${a.unite}`.trim() });
-    // Toujours visible dans l'application, même si l'OS masque la notification système.
-    toast(`${titre} — ${corps}`, a.rupture ? "erreur" : "info", 6000);
-    void notifier(titre, corps);
-    // PC : alerte dessinée par Scantock, que le mode « Ne pas déranger » de Windows ne masque pas.
-    if (surPc) void natif.afficherAlerte(titre, corps).catch(() => undefined);
-  });
-
+  if (estAndroid) void preparerNotifications();
   if (surPc) demarrerModePc();
-
   void verifierMajApp();
 }
 
-const surPc = estTauri && !estAndroid;
-
-/** Rafraîchit la pastille « alerte » : nombre d'articles en manque. */
+/** Rafraîchit la pastille « alerte » : nombre d'articles en manque, dont en rupture. */
 async function majPastille(): Promise<void> {
   try {
-    const liste = await api<unknown[]>("GET", "/produits?stock_bas=true");
-    await natif.majPastille(liste.length);
+    const liste = await api<{ quantite: number }[]>("GET", "/produits?stock_bas=true");
+    await natif.majPastille(liste.length, liste.filter((p) => p.quantite <= 0).length);
   } catch {
     /* hors ligne : on garde l'état précédent */
   }
@@ -94,9 +143,12 @@ function demarrerModePc(): void {
     minuteur = window.setTimeout(() => void majPastille(), 1500);
   };
   bus.on("ws:produit", differe);
+  bus.on("ws:produit_supprime", differe);
+  bus.on("ws:recharger", differe);
   bus.on("ws:alerte_stock", differe);
   window.setInterval(() => void majPastille(), 5 * 60 * 1000);
-  void majPastille();
+  // Laisse l'interface finir de s'afficher avant de créer la pastille.
+  window.setTimeout(() => void majPastille(), 2000);
 }
 
 /** Vrai si `distante` est une version strictement plus récente que `locale`. */

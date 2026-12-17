@@ -497,30 +497,34 @@ fn fenetre_coin(
     if let Some(ancienne) = app.get_webview_window(etiquette) {
         let _ = ancienne.destroy();
     }
+    // Zone de travail de l'écran principal (sans la barre des tâches), en pixels logiques.
     let (x, y) = match app.primary_monitor() {
         Ok(Some(m)) => {
             let echelle = m.scale_factor();
-            let pos = m.position();
-            let taille = m.size();
+            let zone = m.work_area();
+            let droite = f64::from(zone.position.x) + f64::from(zone.size.width);
+            let bas = f64::from(zone.position.y) + f64::from(zone.size.height);
             (
-                f64::from(pos.x) / echelle + f64::from(taille.width) / echelle - largeur - 16.0,
-                f64::from(pos.y) / echelle + f64::from(taille.height) / echelle
-                    - hauteur
-                    - decalage_bas,
+                droite / echelle - largeur - 4.0,
+                bas / echelle - hauteur - 4.0 - decalage_bas,
             )
         }
         _ => (100.0, 100.0),
     };
+    // Fenêtre transparente : la page dessine elle-même une carte arrondie avec son ombre.
     WebviewWindowBuilder::new(app, etiquette, WebviewUrl::App(page.into()))
         .title("Scantock")
         .inner_size(largeur, hauteur)
         .position(x, y)
         .decorations(false)
+        .transparent(true)
+        .shadow(false)
         .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .shadow(true)
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -539,31 +543,63 @@ fn encoder(texte: &str) -> String {
     sortie
 }
 
-/// Alerte « maison » : disparaît après 10 s, ou au clic (qui ouvre l'application).
+/// Dernier état de la pastille (nombre d'articles, dont en rupture) : évite de
+/// recréer la fenêtre quand rien n'a changé.
+#[cfg(desktop)]
+static PASTILLE: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
+
+/// Hauteur réservée à la pastille sous l'alerte (0 si elle n'est pas affichée).
+#[cfg(desktop)]
+fn place_pastille() -> f64 {
+    if PASTILLE.lock().map(|p| p.0 > 0).unwrap_or(false) {
+        76.0
+    } else {
+        0.0
+    }
+}
+
+/// Alerte « maison » (fenêtre Scantock, pas une notification Windows). `donnees` est
+/// le JSON des alertes à afficher ; la page se ferme seule après quelques secondes.
 #[tauri::command]
 async fn afficher_alerte(
     app: tauri::AppHandle,
-    titre: String,
-    corps: String,
+    donnees: String,
+    hauteur: f64,
 ) -> Result<(), String> {
     #[cfg(desktop)]
     {
-        let page = format!("alerte.html?t={}&c={}", encoder(&titre), encoder(&corps));
-        fenetre_coin(&app, "alerte", &page, 360.0, 96.0, 120.0)
+        if donnees.len() > 16_000 {
+            return Err("Alerte trop longue".into());
+        }
+        let hauteur = hauteur.clamp(140.0, 420.0);
+        let page = format!("alerte.html?d={}", encoder(&donnees));
+        fenetre_coin(&app, "alerte", &page, 400.0, hauteur, place_pastille())
     }
     #[cfg(not(desktop))]
     {
-        let _ = (app, titre, corps);
+        let _ = (app, donnees, hauteur);
         Ok(())
     }
 }
 
-/// Petit carré « alerte » en bas de l'écran tant qu'il manque du stock ; 0 le retire.
+/// Pastille d'alerte dans le coin de l'écran tant qu'il manque du stock ; 0 la retire.
 #[tauri::command]
-async fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> {
+async fn maj_pastille(
+    app: tauri::AppHandle,
+    nombre: u32,
+    ruptures: Option<u32>,
+) -> Result<(), String> {
     #[cfg(desktop)]
     {
         use tauri::Manager;
+        let ruptures = ruptures.unwrap_or(0).min(nombre);
+        let existe = app.get_webview_window("pastille").is_some();
+        if let Ok(mut p) = PASTILLE.lock() {
+            if *p == (nombre, ruptures) && (existe || nombre == 0) {
+                return Ok(());
+            }
+            *p = (nombre, ruptures);
+        }
         if nombre == 0 {
             if let Some(f) = app.get_webview_window("pastille") {
                 let _ = f.destroy();
@@ -573,15 +609,15 @@ async fn maj_pastille(app: tauri::AppHandle, nombre: u32) -> Result<(), String> 
         fenetre_coin(
             &app,
             "pastille",
-            &format!("pastille.html?n={nombre}"),
-            56.0,
-            56.0,
-            56.0,
+            &format!("pastille.html?n={nombre}&r={ruptures}"),
+            72.0,
+            72.0,
+            0.0,
         )
     }
     #[cfg(not(desktop))]
     {
-        let _ = (app, nombre);
+        let _ = (app, nombre, ruptures);
         Ok(())
     }
 }
