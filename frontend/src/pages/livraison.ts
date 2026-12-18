@@ -17,7 +17,7 @@ interface Correspondance {
   code: string;
   quantite: number;
   unite: string;
-  par: "code" | "reference" | "nom";
+  par: "code" | "reference" | "nom" | "ia";
 }
 
 interface LigneBon {
@@ -206,6 +206,7 @@ export function pageLivraison(conteneur: HTMLElement, _params: Parametres): void
             : "";
         }
         etatLigne.classList.toggle("nouveau", actif && nouveau);
+        etatLigne.classList.toggle("a-verifier", actif && !nouveau && l.correspondance?.par === "ia" && String(l.correspondance.id) === destination.value);
         majResume();
       };
       for (const el of [inclure, destination, quantite]) el.addEventListener("input", maj);

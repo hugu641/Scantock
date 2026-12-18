@@ -30,6 +30,8 @@ pub struct Referentiels {
     pub categories: Vec<String>,
     pub emplacements: Vec<String>,
     pub unites: Vec<String>,
+    /// Consignes maison de l'entreprise (Réglages → Assistant IA).
+    pub consignes: String,
 }
 
 pub async fn referentiels(base: &Base) -> Referentiels {
@@ -43,10 +45,13 @@ pub async fn referentiels(base: &Base) -> Referentiels {
         .await
         .map(|l| l.into_iter().map(|e| e.nom).collect())
         .unwrap_or_default();
-    let unites = base
-        .reglages()
-        .await
-        .ok()
+    let reglages = base.reglages().await.ok();
+    let consignes = reglages
+        .as_ref()
+        .and_then(|r| r.get("ia_consignes"))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let unites = reglages
         .and_then(|r| r.get("unites").cloned())
         .and_then(|u| serde_json::from_str::<Vec<String>>(&u).ok())
         .unwrap_or_else(|| {
@@ -58,6 +63,7 @@ pub async fn referentiels(base: &Base) -> Referentiels {
         categories,
         emplacements,
         unites,
+        consignes,
     }
 }
 
@@ -71,12 +77,27 @@ impl Referentiels {
                 l.iter().take(200).cloned().collect::<Vec<_>>().join(" ; ")
             }
         };
-        format!(
+        let mut texte = format!(
             "Catégories existantes : {}\nEmplacements existants : {}\nUnités possibles : {}",
             liste(&self.categories),
             liste(&self.emplacements),
             liste(&self.unites)
-        )
+        );
+        texte.push_str(&self.consignes_maison());
+        texte
+    }
+
+    /// Consignes maison, à respecter en priorité (vide s'il n'y en a pas).
+    pub fn consignes_maison(&self) -> String {
+        if self.consignes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\nCONSIGNES DE L'ENTREPRISE (à respecter en priorité, pour les noms, les \
+                 descriptions et pour reconnaître les articles identiques) :\n{}",
+                self.consignes
+            )
+        }
     }
 
     /// Nom de catégorie existante équivalent (casse et accents ignorés), sinon le nom proposé.
@@ -401,6 +422,7 @@ mod tests {
             categories: vec!["Électricité".into(), "Visserie".into()],
             emplacements: vec![],
             unites: vec!["pièce".into()],
+            consignes: String::new(),
         };
         assert_eq!(r.categorie_existante("electricite"), "Électricité");
         assert_eq!(r.categorie_existante(" Plomberie "), "Plomberie");

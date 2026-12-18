@@ -46,7 +46,7 @@ pub struct Correspondance {
     pub code: String,
     pub quantite: f64,
     pub unite: String,
-    /// Comment l'article a été reconnu : `code`, `reference` ou `nom`.
+    /// Comment l'article a été reconnu : `code`, `reference`, `nom` ou `ia`.
     pub par: &'static str,
 }
 
@@ -159,6 +159,9 @@ pub async fn lire(
             l.correspondance = rapprocher(l, &produits);
         }
     }
+    // Lignes non reconnues : l'IA compare avec les articles les plus proches, en
+    // appliquant les consignes maison (ex. : 1,5 mm = 1,6 mm). Sans réponse, tant pis.
+    rapprocher_avec_ia(&cfg, &refs, &mut lignes, &produits).await;
     let texte = |c: &str| v[c].as_str().unwrap_or("").trim().to_string();
     Ok(Json(json!({
         "fournisseur": texte("fournisseur"),
@@ -278,6 +281,114 @@ pub fn rapprocher(l: &LigneBon, produits: &[Produit]) -> Option<Correspondance> 
         }
     }
     None
+}
+
+/// Mots d'une désignation (minuscules, sans accents, décimales avec un point).
+fn mots(texte: &str) -> Vec<String> {
+    normaliser(texte)
+        .replace(',', ".")
+        .split(|c: char| !c.is_alphanumeric() && c != '.')
+        .map(|m| m.trim_matches('.').to_string())
+        .filter(|m| !m.is_empty())
+        .collect()
+}
+
+/// Articles du stock les plus proches d'une ligne (mots en commun), au plus `max`.
+fn candidats<'a>(l: &LigneBon, produits: &'a [Produit], max: usize) -> Vec<&'a Produit> {
+    let cible = mots(&format!("{} {}", l.nom, l.description));
+    let mut notes: Vec<(usize, &Produit)> = produits
+        .iter()
+        .map(|p| {
+            let m = mots(&format!("{} {}", p.nom, p.description));
+            (
+                cible
+                    .iter()
+                    .filter(|x| x.len() > 1 && m.contains(x))
+                    .count(),
+                p,
+            )
+        })
+        .filter(|(n, _)| *n >= 2)
+        .collect();
+    notes.sort_by_key(|n| std::cmp::Reverse(n.0));
+    notes.into_iter().take(max).map(|(_, p)| p).collect()
+}
+
+/// Demande à l'IA si une ligne non reconnue est en fait un article existant.
+async fn rapprocher_avec_ia(
+    cfg: &crate::ia::ConfigIa,
+    refs: &crate::fiche::Referentiels,
+    lignes: &mut [LigneBon],
+    produits: &[Produit],
+) {
+    let mut questions = vec![];
+    for (i, l) in lignes.iter().enumerate() {
+        if l.frais || l.correspondance.is_some() {
+            continue;
+        }
+        let c = candidats(l, produits, 8);
+        if c.is_empty() {
+            continue;
+        }
+        questions.push(json!({
+            "ligne": i,
+            "designation": format!("{} {}", l.nom, l.description).trim(),
+            "reference": l.reference,
+            "articles": c.iter().map(|p| json!({"id": p.id, "nom": p.nom, "description": p.description})).collect::<Vec<_>>(),
+        }));
+    }
+    if questions.is_empty() {
+        return;
+    }
+    let consignes = format!(
+        "Tu compares des lignes d'un bon de livraison avec les articles déjà en stock. Pour \
+         chaque ligne, choisis l'article qui est LE MÊME produit (même matière, couleur, \
+         épaisseur, dimensions…, ou équivalent selon les consignes de l'entreprise), sinon null. \
+         Dans le doute, null. Réponds UNIQUEMENT avec un objet JSON : {{\"choix\": \
+         [{{\"ligne\": numéro, \"id\": id de l'article ou null}}]}}.{}",
+        refs.consignes_maison()
+    );
+    let Ok(rep) = crate::ia::discuter(
+        cfg,
+        vec![
+            json!({ "role": "system", "content": consignes }),
+            json!({ "role": "user", "content": json!({ "lignes": questions }).to_string() }),
+        ],
+        0.0,
+        Duration::from_secs(60),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(v) = crate::ia::extraire_json(&rep) else {
+        return;
+    };
+    for c in v["choix"].as_array().into_iter().flatten() {
+        let (Some(i), Some(id)) = (c["ligne"].as_u64(), c["id"].as_i64()) else {
+            continue;
+        };
+        let Some(l) = lignes.get_mut(i as usize) else {
+            continue;
+        };
+        // Seulement parmi les candidats proposés (pas d'identifiant inventé).
+        if l.frais
+            || l.correspondance.is_some()
+            || !candidats(l, produits, 8).iter().any(|p| p.id == id)
+        {
+            continue;
+        }
+        if let Some(p) = produits.iter().find(|p| p.id == id) {
+            l.correspondance = Some(Correspondance {
+                id: p.id,
+                nom: p.nom.clone(),
+                code: p.code.clone(),
+                quantite: p.quantite,
+                unite: p.unite.clone(),
+                par: "ia",
+            });
+        }
+    }
 }
 
 /// Nouvel article à créer depuis une ligne du bon.
@@ -556,11 +667,28 @@ mod tests {
     }
 
     #[test]
+    fn articles_proches_pour_l_ia() {
+        let stock = vec![
+            produit(1, "Formalu Evolution noir/blanc 1,6 mm", &["A"], &[]),
+            produit(2, "Formalu Evolution or/noir 1,6 mm", &["B"], &[]),
+            produit(3, "Gants nitrile", &["C"], &[]),
+        ];
+        let c = candidats(
+            &ligne("", "Formalu Evolution noir / blanc 1.5 mm"),
+            &stock,
+            8,
+        );
+        assert_eq!(c.first().map(|p| p.id), Some(1));
+        assert!(c.iter().all(|p| p.id != 3));
+    }
+
+    #[test]
     fn lecture_de_la_reponse_de_l_ia() {
         let refs = crate::fiche::Referentiels {
             categories: vec!["Plaques".into()],
             emplacements: vec![],
             unites: vec![],
+            consignes: String::new(),
         };
         let v = json!({"lignes": [
             {"reference": "[F20-740]", "nom": "Formalu Evolution naturel mat 2 mm", "quantite": "1",

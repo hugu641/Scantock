@@ -35,6 +35,8 @@ pub const CLES_REGLAGES: &[&str] = &[
     "ia_url",
     "ia_modele",
     "ia_cle",
+    // Consignes maison données à l'IA (vocabulaire, équivalences…).
+    "ia_consignes",
     "web_fournisseur",
     "web_cle",
     // « 0 » : désactive la recherche d'un code-barres inconnu sur Internet.
@@ -261,6 +263,11 @@ impl Base {
             {
                 return Err(Erreur::invalide(
                     "L'adresse ntfy doit commencer par https:// (ex : https://ntfy.sh/mon-sujet)",
+                ));
+            }
+            if cle == "ia_consignes" && valeur.chars().count() > 4000 {
+                return Err(Erreur::invalide(
+                    "Consignes pour l'IA trop longues (4 000 caractères max.)",
                 ));
             }
             if cle == "smtp_port"

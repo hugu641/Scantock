@@ -1176,7 +1176,15 @@ async fn fausse_ia() -> u16 {
         "/v1/chat/completions",
         axum::routing::post(|axum::Json(v): axum::Json<Value>| async move {
             let consignes = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
-            let contenu = if consignes.contains("bons de livraison (ou factures") {
+            let contenu = if consignes.contains("Tu compares des lignes") {
+                // Choisit le premier article proposé ; vérifie que les consignes maison suivent.
+                assert!(consignes.contains("1,5 mm = 1,6 mm"), "{consignes}");
+                let q: Value = serde_json::from_str(v["messages"][1]["content"].as_str().unwrap_or("{}")).unwrap_or(Value::Null);
+                let choix: Vec<Value> = q["lignes"].as_array().into_iter().flatten()
+                    .map(|l| json!({"ligne": l["ligne"], "id": l["articles"][0]["id"]}))
+                    .collect();
+                json!({"choix": choix})
+            } else if consignes.contains("bons de livraison (ou factures") {
                 json!({"fournisseur": "Gammatec", "numero": "GT/OUT/02430", "date": "17/12/2026", "lignes": [
                     {"reference": "[F20-740]", "code_barres": "", "nom": "Formalu Evolution naturel mat 2 mm 1000 × 500", "description": "Sans adhésif", "quantite": 1, "unite": "plaque", "categorie": "Plaques", "prix": null, "frais": false},
                     {"reference": "F25-740", "code_barres": "", "nom": "Formalu Evolution naturel mat 2,5 mm 1000 × 500", "description": "Sans adhésif", "quantite": 2, "unite": "plaque", "categorie": "Plaques", "prix": null, "frais": false},
@@ -1499,4 +1507,58 @@ async fn bon_de_livraison_lu_rapproche_et_entre_en_stock() {
     assert_eq!(r["crees"], 0);
     let (_, nouveau) = appel(&app, "GET", "/api/v1/produits/code/F20-740", js, None).await;
     assert_eq!(nouveau["quantite"], 2.0);
+}
+
+#[tokio::test]
+async fn consignes_maison_et_rapprochement_par_l_ia() {
+    let port = fausse_ia().await;
+    let app = app().await;
+    let j = installer(&app).await;
+    let js = Some(j.as_str());
+    let (s, v) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"ia_url": format!("http://127.0.0.1:{port}/v1"), "ia_modele": "test",
+                    "ia_consignes": "Plaques de gravure : 1,5 mm = 1,6 mm. « Noir / Blanc » = fond noir, écriture blanche."})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["ia_consignes"]
+        .as_str()
+        .unwrap_or("")
+        .contains("fond noir"));
+    // Article proche (autre épaisseur, nom différent) : ni le code ni le nom ne correspondent.
+    let (_, proche) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        js,
+        Some(json!({"nom": "Formalu Evolution naturel mat 2,1 mm", "quantite": 1})),
+    )
+    .await;
+    let req = Request::post("/api/v1/livraison/lire?nom=bon.txt")
+        .header(header::AUTHORIZATION, format!("Bearer {j}"))
+        .body(Body::from("Bon de livraison"))
+        .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let octets = rep.into_body().collect().await.expect("corps").to_bytes();
+    let bon: Value = serde_json::from_slice(&octets).expect("json");
+    let l = &bon["lignes"][0];
+    assert_eq!(l["correspondance"]["id"], proche["id"], "{bon}");
+    assert_eq!(l["correspondance"]["par"], "ia");
+    assert!(bon["lignes"][2]["correspondance"].is_null());
+
+    // Trop long : refusé.
+    let (s, _) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"ia_consignes": "x".repeat(4001)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

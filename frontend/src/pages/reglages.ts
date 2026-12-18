@@ -234,6 +234,7 @@ function sectionIa(): HTMLElement {
   const url = h("input", { type: "url", placeholder: "https://generativelanguage.googleapis.com/v1beta/openai", props: { value: r.ia_url ?? "" } });
   const modele = h("input", { type: "text", placeholder: "gemini-2.5-flash", props: { value: r.ia_modele ?? "" } });
   const cle = h("input", { type: "password", autocomplete: "new-password", props: { value: r.ia_cle ?? "" } });
+  const consignes = h("textarea", { rows: "5", maxlength: "4000", placeholder: t("ia.consignes_exemple"), props: { value: r.ia_consignes ?? "" } });
   const preset = (libelle: string, u: string, m: string) => {
     const b = h("button", { class: "btn btn-petit", type: "button" }, libelle);
     b.addEventListener("click", () => {
@@ -262,6 +263,7 @@ function sectionIa(): HTMLElement {
       ia_url: url.value.trim(),
       ia_modele: modele.value.trim(),
       ia_cle: cle.value,
+      ia_consignes: consignes.value.trim(),
       web_fournisseur: fournisseur.value,
       web_cle: cleWeb.value.trim(),
     });
@@ -295,6 +297,7 @@ function sectionIa(): HTMLElement {
     champ(t("ia.url"), url),
     champ(t("ia.modele"), modele),
     champ(t("ia.cle"), cle, t("ia.cle_aide")),
+    champ(t("ia.consignes"), consignes, t("ia.consignes_aide")),
     h("h3", null, t("web.titre")),
     h("p", { class: "discret petit" }, t("web.aide")),
     champ(t("web.fournisseur"), fournisseur),
