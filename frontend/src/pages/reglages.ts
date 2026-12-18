@@ -14,21 +14,79 @@ import { definirNotifsRupture, notifsRuptureActives } from "../notifications-app
 import { appliquerTheme, themeChoisi, type Theme } from "../theme";
 import type { Categorie, Emplacement, InfoConnexion, RapportImport, Statut, Utilisateur } from "../types";
 
-/** Télécharge un fichier de l'API (export, sauvegarde). */
-export async function telechargerFichier(bouton: HTMLButtonElement | null, chemin: string, nom: string): Promise<void> {
+/** Ajoute la date et l'heure au nom du fichier : stock.xlsx → stock-2026-12-18-14h05.xlsx */
+function nomDate(nom: string): string {
+  const d = new Date();
+  const z = (n: number) => String(n).padStart(2, "0");
+  const marque = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}h${z(d.getMinutes())}`;
+  const i = nom.lastIndexOf(".");
+  return i > 0 ? `${nom.slice(0, i)}-${marque}${nom.slice(i)}` : `${nom}-${marque}`;
+}
+
+function enBase64(octets: Uint8Array): string {
+  let binaire = "";
+  for (let i = 0; i < octets.length; i += 0x8000) binaire += String.fromCharCode(...octets.subarray(i, i + 0x8000));
+  return btoa(binaire);
+}
+
+function tailleLisible(octets: number): string {
+  if (octets < 1024) return `${octets} o`;
+  if (octets < 1024 * 1024) return `${Math.round(octets / 1024)} Ko`;
+  return `${(octets / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
+}
+
+/** Télécharge un fichier de l'API (export, sauvegarde) et dit clairement où il est. */
+export async function telechargerFichier(bouton: HTMLButtonElement | null, chemin: string, nom: string, contenu?: string, dater = true): Promise<void> {
+  const nomFinal = dater ? nomDate(nom) : nom;
   await occupe(bouton, async () => {
     if (estTauri && estMobileTauri) {
       // Android : le navigateur du système gère le téléchargement.
       await ouvrirExterne(urlApi(chemin, true));
+      toast(t("telechargement.android", { nom: nomFinal }), "info", 8000);
       return;
     }
     const blob = await telechargerBlob(chemin);
+    if (estTauri) {
+      // Application PC : enregistré directement dans Téléchargements.
+      const complet = await natif.enregistrerTelechargement(nomFinal, enBase64(new Uint8Array(await blob.arrayBuffer())));
+      const ouvrir = h("button", { class: "btn btn-primaire", type: "button" }, icone("telecharger"), t("telechargement.ouvrir"));
+      const dossier = h("button", { class: "btn", type: "button" }, t("telechargement.dossier"));
+      const f = fenetre(
+        t("telechargement.titre"),
+        h(
+          "div",
+          { class: "telechargement-ok" },
+          h("p", null, t("telechargement.enregistre")),
+          h("p", { class: "chemin-fichier" }, complet),
+          h("p", { class: "discret petit" }, `${tailleLisible(blob.size)}${contenu ? ` · ${contenu}` : ""}`),
+          h("div", { class: "actions" }, dossier, ouvrir),
+        ),
+      );
+      ouvrir.addEventListener("click", () => {
+        natif.ouvrirFichier(complet, false).then(f.fermer, toastErreur);
+      });
+      dossier.addEventListener("click", () => {
+        natif.ouvrirFichier(complet, true).then(f.fermer, toastErreur);
+      });
+      return;
+    }
     const url = URL.createObjectURL(blob);
-    const a = h("a", { href: url, download: nom, hidden: true });
+    const a = h("a", { href: url, download: nomFinal, hidden: true });
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    fenetre(
+      t("telechargement.titre"),
+      h(
+        "div",
+        { class: "telechargement-ok" },
+        h("p", null, t("telechargement.navigateur")),
+        h("p", { class: "chemin-fichier" }, nomFinal),
+        h("p", { class: "discret petit" }, `${tailleLisible(blob.size)}${contenu ? ` · ${contenu}` : ""}`),
+        h("p", { class: "discret petit" }, t("telechargement.navigateur_aide")),
+      ),
+    );
   });
 }
 
@@ -235,31 +293,76 @@ function sectionIa(): HTMLElement {
   const modele = h("input", { type: "text", placeholder: "gemini-2.5-flash", props: { value: r.ia_modele ?? "" } });
   const cle = h("input", { type: "password", autocomplete: "new-password", props: { value: r.ia_cle ?? "" } });
   const consignes = h("textarea", { rows: "5", maxlength: "4000", placeholder: t("ia.consignes_exemple"), props: { value: r.ia_consignes ?? "" } });
+  // Modèles réellement proposés par le service (les noms changent souvent).
+  const listeModeles = h("datalist", { id: "modeles-ia" });
+  modele.setAttribute("list", "modeles-ia");
+  const etatModeles = h("p", { class: "discret petit etat-modeles" });
+  const chargerModeles = async (choisir: boolean) => {
+    if (!url.value.trim()) throw new Error(t("ia.url_requise"));
+    const r = await api<{ modeles: string[]; recommande: string | null }>("POST", "/ia/modeles", {
+      url: url.value.trim(),
+      cle: cle.value,
+      modele: modele.value.trim(),
+    });
+    remplacer(listeModeles, r.modeles.map((m) => h("option", { value: m })));
+    if (choisir && r.recommande) modele.value = r.recommande;
+    etatModeles.textContent = t("ia.modeles_trouves", { n: r.modeles.length });
+    return r;
+  };
+  const voirModeles = h("button", { class: "btn btn-petit", type: "button" }, icone("recherche"), t("ia.voir_modeles"));
+  voirModeles.addEventListener("click", () =>
+    void occupe(voirModeles, async () => {
+      const r = await chargerModeles(!r_modeleValide());
+      if (r.modeles.length) {
+        modele.focus();
+        if (typeof modele.showPicker === "function") {
+          try {
+            modele.showPicker();
+          } catch {
+            /* liste affichée au clic */
+          }
+        }
+      }
+    }),
+  );
+  const r_modeleValide = () => Array.from(listeModeles.options).some((o) => o.value === modele.value.trim());
   const preset = (libelle: string, u: string, m: string) => {
     const b = h("button", { class: "btn btn-petit", type: "button" }, libelle);
     b.addEventListener("click", () => {
       url.value = u;
       modele.value = m;
+      etatModeles.textContent = "";
+      // Avec une clé, on vérifie tout de suite que ce modèle existe encore chez le
+      // fournisseur ; sinon on prend le meilleur modèle disponible.
+      if (cle.value) void chargerModeles(true).catch(() => undefined);
     });
     return b;
   };
   // Recherche sur Internet : informations fraîches et photos des produits.
   const fournisseur = liste(
     [
-      { valeur: "", libelle: t("web.aucun") },
-      { valeur: "serper", libelle: "Serper (résultats Google)" },
-      { valeur: "brave", libelle: "Brave Search" },
+      { valeur: "", libelle: t("web.libre") },
+      { valeur: "aucun", libelle: t("web.desactivee") },
+      { valeur: "serper", libelle: t("web.serper") },
+      { valeur: "brave", libelle: t("web.brave") },
     ],
     r.web_fournisseur ?? "",
   );
   const cleWeb = h("input", { type: "password", autocomplete: "new-password", props: { value: r.web_cle ?? "" } });
   const champCleWeb = champ(t("web.cle"), cleWeb, t("web.cle_aide"));
-  const majWeb = () => (champCleWeb.hidden = !fournisseur.value);
+  const majWeb = () => (champCleWeb.hidden = !["serper", "brave"].includes(fournisseur.value));
   fournisseur.addEventListener("change", majWeb);
   majWeb();
+  const sourcesWeb = h("textarea", {
+    rows: "4",
+    maxlength: "2000",
+    placeholder: t("web.sources_exemple"),
+    props: { value: r.web_sources ?? "" },
+  });
   const enregistrer = h("button", { class: "btn btn-primaire" }, t("commun.enregistrer"));
   const sauver = async () => {
     etat.reglages = await api("PUT", "/reglages", {
+      web_sources: sourcesWeb.value.trim(),
       ia_url: url.value.trim(),
       ia_modele: modele.value.trim(),
       ia_cle: cle.value,
@@ -278,8 +381,13 @@ function sectionIa(): HTMLElement {
   tester.addEventListener("click", () =>
     void occupe(tester, async () => {
       await sauver();
-      const rep = await api<{ conseils: string }>("POST", "/ia/conseils");
-      toast(t("ia.test_ok", { texte: rep.conseils.slice(0, 120) }), "succes", 6000);
+      const rep = await api<{ modele: string; reponse: string }>("POST", "/ia/tester");
+      if (rep.modele && rep.modele !== modele.value.trim()) {
+        toast(t("ia.modele_remplace", { ancien: modele.value.trim(), nouveau: rep.modele }), "info", 9000);
+        modele.value = rep.modele;
+        etat.reglages = await api("GET", "/reglages");
+      }
+      toast(t("ia.test_ok", { texte: `${rep.modele} : ${rep.reponse.slice(0, 120)}` }), "succes", 7000);
     }),
   );
   return section(
@@ -295,13 +403,16 @@ function sectionIa(): HTMLElement {
     ),
     h("p", { class: "discret petit" }, t("ia.presets_aide")),
     champ(t("ia.url"), url),
-    champ(t("ia.modele"), modele),
+    champ(t("ia.modele"), modele, t("ia.modele_aide")),
+    h("div", { class: "ligne wrap ligne-modeles" }, voirModeles, etatModeles),
+    listeModeles,
     champ(t("ia.cle"), cle, t("ia.cle_aide")),
     champ(t("ia.consignes"), consignes, t("ia.consignes_aide")),
     h("h3", null, t("web.titre")),
     h("p", { class: "discret petit" }, t("web.aide")),
     champ(t("web.fournisseur"), fournisseur),
     champCleWeb,
+    champ(t("web.sources"), sourcesWeb, t("web.sources_aide")),
     h("div", { class: "actions" }, enregistrer, tester),
   );
 }
@@ -670,10 +781,12 @@ function sectionPostesScan(): HTMLElement {
 
 
 function sectionEchanges(): HTMLElement {
+  const exportExcel = h("button", { class: "btn btn-primaire" }, icone("telecharger"), t("reglages.export_excel"));
+  exportExcel.addEventListener("click", () => void telechargerFichier(exportExcel, "/export.xlsx", "scantock-stock.xlsx", t("reglages.export_excel_contenu")));
   const exportProduits = h("button", { class: "btn" }, icone("telecharger"), t("reglages.export_produits"));
-  exportProduits.addEventListener("click", () => void telechargerFichier(exportProduits, "/export.csv", "scantock-produits.csv"));
+  exportProduits.addEventListener("click", () => void telechargerFichier(exportProduits, "/export.csv", "scantock-produits.csv", t("reglages.export_produits_contenu")));
   const exportMouvements = h("button", { class: "btn" }, icone("telecharger"), t("reglages.export_mouvements"));
-  exportMouvements.addEventListener("click", () => void telechargerFichier(exportMouvements, "/export-mouvements.csv?limite=100000", "scantock-mouvements.csv"));
+  exportMouvements.addEventListener("click", () => void telechargerFichier(exportMouvements, "/export-mouvements.csv?limite=100000", "scantock-mouvements.csv", t("reglages.export_mouvements_contenu")));
 
   const fichier = h("input", { type: "file", accept: ".csv,text/csv,text/plain", hidden: true });
   const importer = h("button", { class: "btn", on: { click: () => fichier.click() } }, icone("envoyer"), t("reglages.import_csv"));
@@ -701,7 +814,8 @@ function sectionEchanges(): HTMLElement {
     "telecharger",
     h("p", { class: "discret petit" }, t("reglages.echanges_aide")),
     peut("utilisateur") ? h("div", { class: "ligne wrap" }, h("button", { class: "btn btn-primaire", on: { click: () => allerA("import") } }, icone("envoyer"), t("import.bouton_reglages"))) : null,
-    h("div", { class: "ligne wrap" }, exportProduits, exportMouvements, peut("utilisateur") ? importer : null, fichier),
+    h("div", { class: "ligne wrap" }, exportExcel, exportProduits, exportMouvements, peut("utilisateur") ? importer : null, fichier),
+    h("p", { class: "discret petit" }, t("reglages.export_excel_aide")),
     h("details", null, h("summary", null, t("reglages.format_csv")), h("p", { class: "petit" }, t("reglages.format_csv_detail")), h("pre", { class: "exemple" }, "code;nom;categorie;emplacement;unite;quantite;seuil_min;prix_achat\n3017620422003;Pâte à tartiner;Épicerie;Réserve;pièce;12;3;2,49")),
   );
 }
@@ -710,7 +824,7 @@ function sectionEchanges(): HTMLElement {
 
 function sectionSauvegarde(): HTMLElement {
   const sauver = h("button", { class: "btn btn-primaire" }, icone("telecharger"), t("reglages.sauvegarder"));
-  sauver.addEventListener("click", () => void telechargerFichier(sauver, "/backup", "scantock-sauvegarde.db"));
+  sauver.addEventListener("click", () => void telechargerFichier(sauver, "/backup", "scantock-sauvegarde.db", t("reglages.sauvegarde_contenu")));
   const fichier = h("input", { type: "file", accept: ".db,.sqlite,.sqlite3,application/octet-stream", hidden: true });
   const restaurer = h("button", { class: "btn btn-danger", on: { click: () => fichier.click() } }, icone("envoyer"), t("reglages.restaurer"));
   fichier.addEventListener("change", async () => {
@@ -726,17 +840,34 @@ function sectionSauvegarde(): HTMLElement {
     });
   });
   const auto = h("div", { class: "sauvegardes-auto" });
-  void api<{ nom: string; date: string; octets: number }[]>("GET", "/sauvegardes")
-    .then((liste) => {
+  void Promise.all([
+    api<{ dossier: string; sauvegardes: { nom: string; date: string; octets: number }[] }>("GET", "/sauvegardes"),
+    estTauri && !estMobileTauri ? natif.infoServeurLocal().catch(() => null) : Promise.resolve(null),
+  ])
+    .then(([{ dossier, sauvegardes: liste }, local]) => {
+      // Le bouton « Ouvrir le dossier » n'a de sens que sur le PC qui héberge le serveur.
+      const ouvrirDossier = local
+        ? h("button", { class: "btn btn-petit", type: "button", on: { click: () => void natif.ouvrirFichier(dossier, false).catch(toastErreur) } }, t("reglages.sauvegardes_ouvrir_dossier"))
+        : null;
       remplacer(
         auto,
         h("h3", null, t("reglages.sauvegardes_auto")),
         h("p", { class: "discret petit" }, t("reglages.sauvegardes_auto_aide")),
+        h(
+          "div",
+          { class: "emplacement-sauvegardes" },
+          h("span", { class: "discret petit" }, local ? t("reglages.sauvegardes_dossier") : t("reglages.sauvegardes_dossier_serveur")),
+          h("code", { class: "chemin-fichier" }, dossier),
+          ouvrirDossier,
+        ),
         liste.length
           ? liste.map((b) => {
+              const jour = new Date(`${b.date}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+              const telecharger = h("button", { class: "btn btn-petit", type: "button" }, icone("telecharger"), t("reglages.telecharger"));
+              // Nom déjà daté : on n'y ajoute pas l'heure du téléchargement.
+              telecharger.addEventListener("click", () => void telechargerFichier(telecharger, `/sauvegardes/${encodeURIComponent(b.nom)}`, `scantock-${b.nom}`, t("reglages.sauvegarde_auto_contenu", { jour }), false));
               const bouton = h("button", { class: "btn btn-petit btn-danger", type: "button" }, t("reglages.restaurer_celle_ci"));
               bouton.addEventListener("click", async () => {
-                const jour = new Date(`${b.date}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
                 if (!(await confirmer(t("reglages.restaurer_confirmer", { nom: jour }), t("reglages.restaurer"), true))) return;
                 await occupe(bouton, async () => {
                   await api("POST", `/sauvegardes/${encodeURIComponent(b.nom)}/restaurer`);
@@ -745,8 +876,7 @@ function sectionSauvegarde(): HTMLElement {
                   setTimeout(() => window.location.reload(), 1500);
                 });
               });
-              const jour = new Date(`${b.date}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-              return h("div", { class: "ligne wrap" }, h("span", null, `${jour} · ${Math.max(1, Math.round(b.octets / 1024))} Ko`), bouton);
+              return h("div", { class: "ligne wrap ligne-sauvegarde" }, h("span", null, `${jour} · ${tailleLisible(b.octets)}`), telecharger, bouton);
             })
           : h("p", { class: "discret petit" }, t("reglages.sauvegardes_auto_aucune")),
       );

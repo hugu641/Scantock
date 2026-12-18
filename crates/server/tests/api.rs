@@ -455,6 +455,94 @@ async fn export_import_csv() {
     .expect("utf8");
     assert!(texte.starts_with('\u{feff}'));
     assert!(texte.contains("A1;Vis;;Visserie;;pièce;12,5;0;0,1;;"));
+
+    // Classeur Excel complet (plusieurs onglets).
+    let rep = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/v1/export.xlsx?jeton={j}"))
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("rep");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let nom = rep.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .expect("en-tête")
+        .to_string();
+    assert!(
+        nom.contains("scantock-stock-") && nom.contains(".xlsx"),
+        "{nom}"
+    );
+    let octets = rep.into_body().collect().await.expect("corps").to_bytes();
+    let mut classeur = zip::ZipArchive::new(std::io::Cursor::new(octets.to_vec())).expect("zip");
+    let mut lire = |n: &str| {
+        let mut f = classeur.by_name(n).expect(n);
+        let mut t = String::new();
+        std::io::Read::read_to_string(&mut f, &mut t).expect("lecture");
+        t
+    };
+    let feuilles = lire("xl/workbook.xml");
+    for onglet in [
+        "Résumé",
+        "Articles",
+        "À commander",
+        "Par catégorie",
+        "Mouvements",
+    ] {
+        assert!(feuilles.contains(onglet), "{onglet} : {feuilles}");
+    }
+    let articles = lire("xl/worksheets/sheet2.xml");
+    assert!(
+        articles.contains(">Vis<") && articles.contains("<v>12.5</v>"),
+        "{articles}"
+    );
+    // L'écrou à 3 sans seuil n'est pas à commander, la feuille existe quand même.
+    assert!(lire("xl/worksheets/sheet3.xml").contains("Manque"));
+    // Le fichier s'ouvre comme un vrai classeur (lecteur indépendant).
+    use calamine::Reader;
+    let mut x: calamine::Xlsx<_> =
+        calamine::Xlsx::new(std::io::Cursor::new(octets.to_vec())).expect("xlsx lisible");
+    let feuille = x.worksheet_range("Articles").expect("onglet Articles");
+    assert_eq!(
+        feuille.get_value((0, 1)),
+        Some(&calamine::Data::String("Nom".into()))
+    );
+    assert_eq!(
+        feuille.get_value((1, 4)),
+        Some(&calamine::Data::Float(12.5))
+    );
+
+    // Sauvegardes automatiques : dossier indiqué, noms contrôlés.
+    let (s, v) = appel(&app, "GET", "/api/v1/sauvegardes", Some(&j), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        v["dossier"]
+            .as_str()
+            .expect("dossier")
+            .ends_with("sauvegardes"),
+        "{v}"
+    );
+    assert!(v["sauvegardes"].is_array());
+    let (s, _) = appel(
+        &app,
+        "GET",
+        "/api/v1/sauvegardes/..%2Fscantock.db",
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = appel(
+        &app,
+        "GET",
+        "/api/v1/sauvegardes/sauvegarde-2020-01-01.db",
+        Some(&j),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1175,6 +1263,12 @@ async fn fausse_ia() -> u16 {
     let ia = Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(|axum::Json(v): axum::Json<Value>| async move {
+            if v["model"] == "retire" {
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({"error": {"message": "The model `retire` does not exist or you do not have access to it."}})),
+                );
+            }
             let consignes = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
             let contenu = if consignes.contains("Tu compares des lignes") {
                 // Choisit le premier article proposé ; vérifie que les consignes maison suivent.
@@ -1202,8 +1296,17 @@ async fn fausse_ia() -> u16 {
                        "marque": "Legrand", "reference_fabricant": "406773", "categorie": "ÉLECTRICITÉ",
                        "unite": "pièce", "champs": [{"cle": "Intensité", "valeur": "16 A"}], "confiance": 90})
             };
-            axum::Json(json!({"choices": [{"message": {"content":
-                format!("Voici le résultat :\n```json\n{contenu}\n```")}}]}))
+            (
+                StatusCode::OK,
+                axum::Json(json!({"choices": [{"message": {"content":
+                    format!("Voici le résultat :\n```json\n{contenu}\n```")}}]})),
+            )
+        }),
+    )
+    .route(
+        "/v1/models",
+        axum::routing::get(|| async {
+            axum::Json(json!({"data": [{"id": "nouveau-modele"}, {"id": "whisper-large-v3"}, {"id": "test"}]}))
         }),
     );
     let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1227,7 +1330,7 @@ async fn l_ia_lit_les_documents_range_et_remplit_les_fiches() {
         "PUT",
         "/api/v1/reglages",
         js,
-        Some(json!({"ia_url": format!("http://127.0.0.1:{port}/v1"), "ia_modele": "test", "ia_cle": "secret"})),
+        Some(json!({"ia_url": format!("http://127.0.0.1:{port}/v1"), "ia_modele": "test", "ia_cle": "secret", "web_fournisseur": "aucun"})),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
@@ -1561,4 +1664,40 @@ async fn consignes_maison_et_rapprochement_par_l_ia() {
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn modele_d_ia_retire_remplace_automatiquement() {
+    let port = fausse_ia().await;
+    let app = app().await;
+    let j = installer(&app).await;
+    let js = Some(j.as_str());
+    let url = format!("http://127.0.0.1:{port}/v1");
+    let (s, _) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"ia_url": url, "ia_modele": "retire", "ia_cle": "cle"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    // Liste des modèles disponibles (clé enregistrée réutilisée, modèles de voix écartés).
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/ia/modeles",
+        js,
+        Some(json!({"url": url, "modele": "retire"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["modeles"], json!(["nouveau-modele", "test"]));
+    assert_eq!(v["recommande"], "nouveau-modele");
+    // Le modèle enregistré a été retiré : remplacé tout seul, et la demande aboutit.
+    let (s, v) = appel(&app, "POST", "/api/v1/ia/tester", js, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["modele"], "nouveau-modele");
+    let (_, r) = appel(&app, "GET", "/api/v1/reglages", js, None).await;
+    assert_eq!(r["ia_modele"], "nouveau-modele");
 }

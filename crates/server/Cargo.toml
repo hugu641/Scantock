@@ -53,3 +53,5 @@ url = "2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 rust_xlsxwriter = "0.106"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+calamine = "0.40"

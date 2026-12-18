@@ -38,6 +38,8 @@ pub const CLES_REGLAGES: &[&str] = &[
     // Consignes maison données à l'IA (vocabulaire, équivalences…).
     "ia_consignes",
     "web_fournisseur",
+    // Sites fournisseurs fouillés en premier (une ligne par site, « TP = site » pour un préfixe).
+    "web_sources",
     "web_cle",
     // « 0 » : désactive la recherche d'un code-barres inconnu sur Internet.
     "recherche_code",
@@ -263,6 +265,11 @@ impl Base {
             {
                 return Err(Erreur::invalide(
                     "L'adresse ntfy doit commencer par https:// (ex : https://ntfy.sh/mon-sujet)",
+                ));
+            }
+            if cle == "web_sources" && valeur.chars().count() > 2000 {
+                return Err(Erreur::invalide(
+                    "Liste des sources trop longue (2 000 caractères max.)",
                 ));
             }
             if cle == "ia_consignes" && valeur.chars().count() > 4000 {

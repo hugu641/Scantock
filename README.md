@@ -43,8 +43,8 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
 - 🧠 **Import intelligent, tous formats** : **Excel, LibreOffice, CSV, Google Sheets, Word, PDF, texte… et même une photo de bon de livraison**. L'assistant comprend tout seul le tableau ; avec l'IA, il lit les documents article par article et **range chaque article dans une catégorie**.
 - 🚚 **Bons de livraison** : prenez le bon en photo (ou envoyez le PDF) ; l'IA lit chaque ligne, **retrouve les articles déjà en stock** (code, référence fournisseur ou nom), propose de **créer les autres** (avec fournisseur, référence, catégorie et unité) et ignore les frais de port. Les **consignes maison pour l'IA** (*Réglages › Assistant IA*) fixent vos règles : façon de nommer les articles (ex. « Noir / Blanc » = fond noir, écriture blanche), équivalences (ex. 1,5 mm = 1,6 mm, même article). Vous vérifiez, puis tout entre en stock en un clic, avec le numéro du bon dans l'historique (*Stock › Bon de livraison*).
-- 🔎 **Fiche automatique d'après la référence** : saisissez la référence exacte ou scannez le code-barres, Scantock cherche le produit (bases ouvertes, Internet, IA) et propose **nom, description, catégorie, caractéristiques et photos** à valider.
-- 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
+- 🔎 **Fiche automatique d'après la référence** : saisissez la référence exacte ou scannez le code-barres, Scantock cherche le produit (bases ouvertes, Internet, IA) et propose **nom, description, catégorie, caractéristiques et photos** à valider. La recherche sur Internet fonctionne **sans clé ni inscription** (Scantock interroge lui-même DuckDuckGo et Bing). Ajoutez vos **sources** (sites de vos fournisseurs, ex. `TP = loma.ch` pour les codes qui commencent par TP) : elles sont fouillées en premier. Si un fournisseur d'IA retire un modèle, Scantock en choisit automatiquement un autre.
+- 📤 **Export Excel complet** (résumé, articles, à commander, par catégorie / emplacement, mouvements), **import / export CSV** (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic ; une fenêtre indique où chaque fichier a été enregistré.
 - 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.
 - 🔒 HTTPS intégré (certificat auto-signé généré au premier lancement ou certificat personnalisé), auto-hébergé : vos données restent chez vous.
 
@@ -240,6 +240,8 @@ Configuration dans *Réglages › Alertes de stock bas* (administrateur) :
 
 Le bouton *Envoyer une alerte de test* vérifie la configuration.
 
+**Sur le PC (application Scantock)** : tant qu'il manque quelque chose, une pastille avec le nombre d'articles reste affichée en haut à droite de l'écran principal. Glissez-la où vous voulez (sa place est retenue, et elle revient en haut à droite si cet écran est débranché) ; la croix × la ferme jusqu'au prochain article en manque.
+
 ## 📥 Importer un stock existant (Excel, Google Sheets, PDF, Word, photo)
 
 *Stock › Importer* (ou *Réglages › Import / export*) accepte votre fichier **tel quel**, sans le remettre en forme :
@@ -309,11 +311,12 @@ data/
 
 ## 💾 Sauvegarde et restauration
 
-- **Automatique** : une copie de la base est faite chaque jour du lundi au vendredi dans `data/sauvegardes/`, conservée 2 semaines puis supprimée. *Réglages › Sauvegarde* permet de restaurer une de ces copies (l'état actuel est gardé dans `avant-restauration.db`).
+- **Automatique** : une copie de la base est faite chaque jour du lundi au vendredi dans `data/sauvegardes/`, conservée 2 semaines puis supprimée. *Réglages › Sauvegarde* affiche le dossier exact, permet de **télécharger** ou de restaurer chacune de ces copies (l'état actuel est gardé dans `avant-restauration.db`).
 - **En un clic** : *Réglages › Sauvegarde › Télécharger une sauvegarde* produit un fichier `.db` cohérent (même pendant l'utilisation). *Restaurer* remplace toutes les données ; les appareils doivent ensuite se reconnecter.
 - **En ligne de commande** : `curl -H "Authorization: Bearer <jeton>" https://<serveur>:8443/api/v1/backup -k -o sauvegarde.db`
 - **Sauvegarde complète** : copiez le dossier `data/` (serveur arrêté), qui contient aussi les photos et le certificat.
-- **CSV** : *Réglages › Import / export* exporte produits et mouvements pour Excel, et importe une liste de produits (colonne obligatoire : `nom` ; reconnues : `code`, `description`, `categorie`, `emplacement`, `unite`, `quantite`, `seuil_min`, `prix_achat`, `codes_secondaires`, `champs`).
+- **Excel** : *Réglages › Import / export › Exporter tout le stock (Excel)* produit un classeur `.xlsx` : Résumé (valeur du stock, ruptures…), Articles (tous les champs, état, valeur, sorties sur 30 jours), À commander (manque, fournisseur, coût estimé), Par catégorie, Par emplacement, Mouvements des 90 derniers jours. Dans l'application PC, le fichier va dans *Téléchargements* et une fenêtre propose *Ouvrir le fichier* / *Afficher dans le dossier*.
+- **CSV** : *Réglages › Import / export* exporte produits et mouvements, et importe une liste de produits (colonne obligatoire : `nom` ; reconnues : `code`, `description`, `categorie`, `emplacement`, `unite`, `quantite`, `seuil_min`, `prix_achat`, `codes_secondaires`, `champs`).
 
 ## 🔌 API REST
 
@@ -342,7 +345,9 @@ Authentification : `POST /connexion` avec `{"utilisateur_id": 1, "pin": "1234"}`
 | `POST` | `/codes/interne` | Réserve le prochain code interne `STK-000001` |
 | `GET` | `/qr/:code.svg`, `/code128/:code.svg` | Images SVG des codes |
 | `GET` | `/tableau-de-bord` | Statistiques |
+| `GET` | `/export.xlsx` | Classeur Excel complet (plusieurs onglets) |
 | `GET` | `/export.csv`, `/export-mouvements.csv` | Exports CSV |
+| `GET` | `/sauvegardes`, `/sauvegardes/{nom}` | Sauvegardes automatiques (dossier, liste, téléchargement) |
 | `GET` `POST` | `/postes-scan` | Postes de scan (liens permanents, admin) ; `DELETE /postes-scan/{id}`, `POST /postes-scan/{id}/renouveler` |
 | `POST` | `/import.csv` | Import CSV |
 | `POST` | `/import/fichier?nom=…`, `/import/lien` | Assistant d'import : envoi d'un classeur ou d'un lien, renvoie l'analyse |

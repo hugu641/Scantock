@@ -212,6 +212,8 @@ pub fn routes() -> Router<Etat> {
         .route("/previsions", get(previsions))
         .route("/recherche-code/{code}", get(recherche_code))
         .route("/ia/conseils", post(conseils_ia))
+        .route("/ia/modeles", post(modeles_ia))
+        .route("/ia/tester", post(tester_ia))
         .route("/ia/fiche", post(crate::fiche::fiche))
         .route(
             "/mise-a-jour",
@@ -219,6 +221,7 @@ pub fn routes() -> Router<Etat> {
         )
         // Échanges
         .route("/export.csv", get(export_csv))
+        .route("/export.xlsx", get(export_xlsx))
         .route("/export-mouvements.csv", get(export_mouvements_csv))
         .route("/import.csv", post(import_csv))
         // Assistant d'import (Excel, LibreOffice, CSV, Google Sheets)
@@ -238,6 +241,7 @@ pub fn routes() -> Router<Etat> {
         )
         .route("/backup", get(sauvegarde))
         .route("/sauvegardes", get(liste_sauvegardes))
+        .route("/sauvegardes/{nom}", get(telecharger_sauvegarde_auto))
         .route(
             "/sauvegardes/{nom}/restaurer",
             post(restaurer_sauvegarde_auto),
@@ -886,6 +890,68 @@ async fn conseils_ia(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<V
     Ok(Json(json!({ "conseils": texte })))
 }
 
+/// Essai réel de l'IA configurée.
+async fn tester_ia(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let (modele, reponse) = crate::ia::tester(&etat.base)
+        .await
+        .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+    etat.diffuser(Evenement::Reglages);
+    Ok(Json(json!({ "modele": modele, "reponse": reponse })))
+}
+
+#[derive(serde::Deserialize)]
+struct DemandeModeles {
+    url: String,
+    #[serde(default)]
+    cle: Option<String>,
+    /// Modèle souhaité (oriente la recommandation).
+    #[serde(default)]
+    modele: Option<String>,
+}
+
+/// Modèles réellement proposés par le service d'IA, et celui qui est recommandé.
+async fn modeles_ia(
+    State(etat): State<Etat>,
+    auth: Auth,
+    JsonFr(d): JsonFr<DemandeModeles>,
+) -> ApiResultat<Json<Value>> {
+    auth.exiger(Role::Admin)?;
+    let url = d.url.trim().trim_end_matches('/').to_string();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(ApiErreur::invalide("Adresse du service invalide"));
+    }
+    // Clé masquée ou absente : la clé enregistrée, seulement pour le même service.
+    let cle = match d
+        .cle
+        .filter(|c| !c.is_empty() && c != crate::alertes::MASQUE)
+    {
+        Some(c) => Some(c),
+        None => {
+            let r = etat.base.reglages().await?;
+            let hote = |u: &str| {
+                url::Url::parse(u)
+                    .ok()
+                    .and_then(|x| x.host_str().map(String::from))
+            };
+            let enregistree = r.get("ia_url").map(String::as_str).unwrap_or("");
+            if hote(enregistree).is_some() && hote(enregistree) == hote(&url) {
+                r.get("ia_cle").cloned().filter(|c| !c.is_empty())
+            } else {
+                None
+            }
+        }
+    };
+    let modeles = crate::ia::lister_modeles(&url, cle.as_deref())
+        .await
+        .map_err(|e| ApiErreur::new(StatusCode::BAD_GATEWAY, "ia", &e))?;
+    let voulu = d.modele.unwrap_or_default();
+    let recommande = crate::ia::meilleur_modele(&url, voulu.trim(), &modeles);
+    Ok(Json(
+        json!({ "modeles": modeles, "recommande": recommande }),
+    ))
+}
+
 // ------------------------------------------------------ Notifications push
 
 /// Clé publique VAPID : nécessaire au navigateur pour s'abonner.
@@ -1074,6 +1140,16 @@ async fn export_csv(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Respons
     ))
 }
 
+async fn export_xlsx(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Response> {
+    exiger_acces_complet(&auth.0)?;
+    let octets = etat.base.exporter_classeur().await?;
+    Ok(telechargement(
+        octets,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        &format!("scantock-stock-{}.xlsx", horodatage()),
+    ))
+}
+
 async fn export_mouvements_csv(
     State(etat): State<Etat>,
     auth: Auth,
@@ -1146,9 +1222,41 @@ async fn sauvegarde(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Respons
 /// Sauvegardes automatiques disponibles (administrateur).
 async fn liste_sauvegardes(State(etat): State<Etat>, auth: Auth) -> ApiResultat<Json<Value>> {
     auth.exiger(Role::Admin)?;
-    Ok(Json(json!(crate::sauvegardes::lister(
-        &etat.dossier_donnees
-    ))))
+    let dossier = crate::sauvegardes::dossier(&etat.dossier_donnees);
+    let dossier = std::fs::canonicalize(&dossier).unwrap_or_else(|_| {
+        std::env::current_dir()
+            .map(|d| d.join(&dossier))
+            .unwrap_or(dossier)
+    });
+    Ok(Json(json!({
+        "dossier": dossier.to_string_lossy(),
+        "sauvegardes": crate::sauvegardes::lister(&etat.dossier_donnees),
+    })))
+}
+
+/// Télécharge une sauvegarde automatique (administrateur).
+async fn telecharger_sauvegarde_auto(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(nom): PathFr<String>,
+) -> ApiResultat<Response> {
+    auth.exiger(Role::Admin)?;
+    if !crate::sauvegardes::nom_valide(&nom) {
+        return Err(ApiErreur::invalide("Nom de sauvegarde invalide"));
+    }
+    let chemin = crate::sauvegardes::dossier(&etat.dossier_donnees).join(&nom);
+    let octets = tokio::fs::read(&chemin).await.map_err(|_| {
+        ApiErreur::new(
+            StatusCode::NOT_FOUND,
+            "introuvable",
+            "Cette sauvegarde n'existe plus",
+        )
+    })?;
+    Ok(telechargement(
+        octets,
+        "application/vnd.sqlite3",
+        &format!("scantock-{nom}"),
+    ))
 }
 
 /// Remet la base dans l'état d'une sauvegarde automatique. L'état actuel est d'abord

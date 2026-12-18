@@ -481,9 +481,21 @@ async fn ouvrir_principale(app: tauri::AppHandle, route: Option<String>) {
 // NB : les commandes qui créent ou détruisent une fenêtre sont `async`. Sous Windows, une
 // commande synchrone qui crée une fenêtre bloque le fil principal (l'application se fige).
 
-/// Crée (ou remplace) une petite fenêtre sans bordure, toujours au premier plan, dans le
-/// coin bas-droit de l'écran. Ce n'est pas une notification Windows : le mode
-/// « Ne pas déranger » ne peut donc pas la masquer.
+/// Coin de l'écran où placer une petite fenêtre.
+#[cfg(desktop)]
+#[derive(Clone, Copy)]
+enum Coin {
+    HautDroite,
+    BasDroite,
+}
+
+/// Crée (ou remplace) une petite fenêtre sans bordure, toujours au premier plan. Ce n'est
+/// pas une notification Windows : le mode « Ne pas déranger » ne peut donc pas la masquer.
+///
+/// La position est calculée en pixels PHYSIQUES dans la zone de travail d'un seul écran
+/// (sans la barre des tâches) : avec deux écrans d'échelles différentes, une position en
+/// pixels logiques pouvait tomber à cheval entre les deux. `position` (pixels physiques)
+/// est utilisée si elle tombe bien sur un écran (pastille déplacée par l'utilisateur).
 #[cfg(desktop)]
 fn fenetre_coin(
     app: &tauri::AppHandle,
@@ -491,31 +503,16 @@ fn fenetre_coin(
     page: &str,
     largeur: f64,
     hauteur: f64,
-    decalage_bas: f64,
-) -> Result<(), String> {
-    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    coin: Coin,
+    position: Option<(i32, i32)>,
+) -> Result<tauri::WebviewWindow, String> {
+    use tauri::{Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
     if let Some(ancienne) = app.get_webview_window(etiquette) {
         let _ = ancienne.destroy();
     }
-    // Zone de travail de l'écran principal (sans la barre des tâches), en pixels logiques.
-    let (x, y) = match app.primary_monitor() {
-        Ok(Some(m)) => {
-            let echelle = m.scale_factor();
-            let zone = m.work_area();
-            let droite = f64::from(zone.position.x) + f64::from(zone.size.width);
-            let bas = f64::from(zone.position.y) + f64::from(zone.size.height);
-            (
-                droite / echelle - largeur - 4.0,
-                bas / echelle - hauteur - 4.0 - decalage_bas,
-            )
-        }
-        _ => (100.0, 100.0),
-    };
-    // Fenêtre transparente : la page dessine elle-même une carte arrondie avec son ombre.
-    WebviewWindowBuilder::new(app, etiquette, WebviewUrl::App(page.into()))
+    let fenetre = WebviewWindowBuilder::new(app, etiquette, WebviewUrl::App(page.into()))
         .title("Scantock")
         .inner_size(largeur, hauteur)
-        .position(x, y)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -525,9 +522,49 @@ fn fenetre_coin(
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
+        .visible(false)
         .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let ecrans = app.available_monitors().unwrap_or_default();
+    // Position mémorisée, si elle est toujours sur un écran branché.
+    let memorisee = position.filter(|(x, y)| {
+        ecrans.iter().any(|m| {
+            let (p, t) = (m.position(), m.size());
+            *x >= p.x
+                && *y >= p.y
+                && *x < p.x + t.width as i32 - 20
+                && *y < p.y + t.height as i32 - 20
+        })
+    });
+    let (x, y) = match memorisee {
+        Some(p) => p,
+        None => {
+            let ecran = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| ecrans.first().cloned());
+            match ecran {
+                Some(m) => {
+                    let echelle = m.scale_factor();
+                    let zone = m.work_area();
+                    let l = (largeur * echelle).round() as i32;
+                    let h = (hauteur * echelle).round() as i32;
+                    let marge = (12.0 * echelle).round() as i32;
+                    let droite = zone.position.x + zone.size.width as i32;
+                    let bas = zone.position.y + zone.size.height as i32;
+                    match coin {
+                        Coin::HautDroite => (droite - l - marge, zone.position.y + marge),
+                        Coin::BasDroite => (droite - l - marge, bas - h - marge),
+                    }
+                }
+                None => (100, 100),
+            }
+        }
+    };
+    let _ = fenetre.set_position(PhysicalPosition::new(x, y));
+    let _ = fenetre.show();
+    Ok(fenetre)
 }
 
 #[cfg(desktop)]
@@ -548,14 +585,50 @@ fn encoder(texte: &str) -> String {
 #[cfg(desktop)]
 static PASTILLE: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
 
-/// Hauteur réservée à la pastille sous l'alerte (0 si elle n'est pas affichée).
+/// État au moment où l'utilisateur a fermé la pastille : elle reste masquée tant que
+/// la situation ne s'aggrave pas (nouvel article en manque ou en rupture).
 #[cfg(desktop)]
-fn place_pastille() -> f64 {
-    if PASTILLE.lock().map(|p| p.0 > 0).unwrap_or(false) {
-        76.0
-    } else {
-        0.0
+static PASTILLE_FERMEE: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+
+/// Fichier où est mémorisée la position de la pastille (pixels physiques).
+#[cfg(desktop)]
+fn chemin_position_pastille(app: &AppHandle) -> Option<PathBuf> {
+    let dossier = app.path().app_config_dir().ok()?;
+    std::fs::create_dir_all(&dossier).ok()?;
+    Some(dossier.join("pastille.json"))
+}
+
+#[cfg(desktop)]
+fn position_pastille(app: &AppHandle) -> Option<(i32, i32)> {
+    let texte = std::fs::read_to_string(chemin_position_pastille(app)?).ok()?;
+    serde_json::from_str(&texte).ok()
+}
+
+/// Commence le déplacement de la pastille à la souris (sa position est mémorisée).
+#[tauri::command]
+async fn glisser_pastille(app: tauri::AppHandle) {
+    #[cfg(desktop)]
+    if let Some(f) = app.get_webview_window("pastille") {
+        let _ = f.start_dragging();
     }
+    #[cfg(not(desktop))]
+    let _ = app;
+}
+
+/// Ferme la pastille jusqu'à ce qu'un nouvel article passe en manque.
+#[tauri::command]
+async fn fermer_pastille(app: tauri::AppHandle) {
+    #[cfg(desktop)]
+    {
+        if let (Ok(p), Ok(mut fermee)) = (PASTILLE.lock(), PASTILLE_FERMEE.lock()) {
+            *fermee = Some(*p);
+        }
+        if let Some(f) = app.get_webview_window("pastille") {
+            let _ = f.destroy();
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 /// Alerte « maison » (fenêtre Scantock, pas une notification Windows). `donnees` est
@@ -573,7 +646,7 @@ async fn afficher_alerte(
         }
         let hauteur = hauteur.clamp(140.0, 420.0);
         let page = format!("alerte.html?d={}", encoder(&donnees));
-        fenetre_coin(&app, "alerte", &page, 400.0, hauteur, place_pastille())
+        fenetre_coin(&app, "alerte", &page, 400.0, hauteur, Coin::BasDroite, None).map(|_| ())
     }
     #[cfg(not(desktop))]
     {
@@ -600,25 +673,133 @@ async fn maj_pastille(
             }
             *p = (nombre, ruptures);
         }
-        if nombre == 0 {
+        // Fermée par l'utilisateur : masquée tant que la situation ne s'aggrave pas.
+        let masquee = match PASTILLE_FERMEE.lock() {
+            Ok(mut f) => match *f {
+                Some((n, r)) if nombre <= n && ruptures <= r && nombre > 0 => true,
+                _ => {
+                    *f = None;
+                    false
+                }
+            },
+            Err(_) => false,
+        };
+        if nombre == 0 || masquee {
             if let Some(f) = app.get_webview_window("pastille") {
                 let _ = f.destroy();
             }
             return Ok(());
         }
-        fenetre_coin(
+        let fenetre = fenetre_coin(
             &app,
             "pastille",
             &format!("pastille.html?n={nombre}&r={ruptures}"),
             72.0,
             72.0,
-            0.0,
-        )
+            Coin::HautDroite,
+            position_pastille(&app),
+        )?;
+        // Mémorise la position quand l'utilisateur la déplace.
+        let app2 = app.clone();
+        fenetre.on_window_event(move |e| {
+            if let tauri::WindowEvent::Moved(p) = e {
+                if let Some(chemin) = chemin_position_pastille(&app2) {
+                    let _ = std::fs::write(chemin, format!("[{}, {}]", p.x, p.y));
+                }
+            }
+        });
+        Ok(())
     }
     #[cfg(not(desktop))]
     {
         let _ = (app, nombre, ruptures);
         Ok(())
+    }
+}
+
+// ------------------------------------------------------------ Fichiers téléchargés
+
+/// Dossier « Téléchargements » de l'utilisateur.
+fn dossier_telechargements(app: &AppHandle) -> Resultat<PathBuf> {
+    app.path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|h| h.join("Downloads")))
+        .map_err(texte_erreur)
+}
+
+/// Nom de fichier sans chemin ni caractère interdit (Windows compris).
+fn nom_de_fichier_sur(nom: &str) -> String {
+    let nom = nom.rsplit(['/', '\\']).next().unwrap_or("");
+    let propre: String = nom
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let propre = propre.trim().trim_start_matches('.').to_string();
+    if propre.is_empty() {
+        "scantock-fichier".into()
+    } else {
+        propre
+    }
+}
+
+/// Enregistre un fichier dans Téléchargements (sans écraser) et renvoie son chemin complet.
+#[tauri::command]
+async fn enregistrer_telechargement(
+    app: AppHandle,
+    nom: String,
+    contenu: String,
+) -> Resultat<String> {
+    let octets = B64.decode(contenu).map_err(texte_erreur)?;
+    let dossier = dossier_telechargements(&app)?;
+    std::fs::create_dir_all(&dossier).map_err(texte_erreur)?;
+    let nom = nom_de_fichier_sur(&nom);
+    let (base, ext) = match nom.rfind('.') {
+        Some(i) if i > 0 => (nom[..i].to_string(), nom[i..].to_string()),
+        _ => (nom.clone(), String::new()),
+    };
+    let mut chemin = dossier.join(&nom);
+    let mut n = 2;
+    while chemin.exists() {
+        chemin = dossier.join(format!("{base} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::write(&chemin, octets)
+        .map_err(|e| format!("Impossible d'écrire {} : {e}", chemin.display()))?;
+    Ok(chemin.to_string_lossy().into_owned())
+}
+
+/// Ouvre un fichier téléchargé (ou le montre dans son dossier). Limité au dossier
+/// Téléchargements et aux données de l'application (sauvegardes automatiques).
+#[tauri::command]
+async fn ouvrir_fichier(app: AppHandle, chemin: String, dans_dossier: bool) -> Resultat<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let cible =
+        std::fs::canonicalize(&chemin).map_err(|_| format!("Fichier introuvable : {chemin}"))?;
+    let autorises: Vec<PathBuf> = [
+        dossier_telechargements(&app).ok(),
+        app.path().app_data_dir().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|d| std::fs::canonicalize(d).ok())
+    .collect();
+    if !autorises.iter().any(|d| cible.starts_with(d)) {
+        return Err("Ce fichier ne peut pas être ouvert depuis Scantock".into());
+    }
+    if dans_dossier && cible.is_file() {
+        app.opener()
+            .reveal_item_in_dir(&cible)
+            .map_err(texte_erreur)
+    } else {
+        app.opener()
+            .open_path(cible.to_string_lossy(), None::<&str>)
+            .map_err(texte_erreur)
     }
 }
 
@@ -728,6 +909,10 @@ pub fn run() {
             ouvrir_principale,
             afficher_alerte,
             maj_pastille,
+            glisser_pastille,
+            fermer_pastille,
+            enregistrer_telechargement,
+            ouvrir_fichier,
             fermer_fenetre,
             sonder_serveur,
             ws_connecter,

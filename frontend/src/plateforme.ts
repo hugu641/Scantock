@@ -75,6 +75,9 @@ export const natif = {
   definirDemarrageAuto: (actif: boolean) => invoquer<void>(actif ? "plugin:autostart|enable" : "plugin:autostart|disable"),
   majAutoPossible: () => invoquer<boolean>("mise_a_jour_auto_possible"),
   installerMiseAJour: (url: string) => invoquer<void>("installer_mise_a_jour", { url }),
+  /** Enregistre un fichier (base64) dans Téléchargements ; renvoie son chemin complet. */
+  enregistrerTelechargement: (nom: string, contenu: string) => invoquer<string>("enregistrer_telechargement", { nom, contenu }),
+  ouvrirFichier: (chemin: string, dansDossier: boolean) => invoquer<void>("ouvrir_fichier", { chemin, dansDossier }),
 };
 
 /** Écoute un événement émis par la partie Rust de l'application. */

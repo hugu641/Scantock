@@ -160,7 +160,13 @@ fn invite(
     }
     if !web.is_empty() {
         s += "Résultats de recherche Internet :\n";
-        for w in web.iter().take(6) {
+        if web
+            .iter()
+            .any(|w| w.titre.starts_with("Source fournisseur"))
+        {
+            s += "Les « Source fournisseur » sont des sites choisis par l'entreprise : fais-leur confiance en priorité.\n";
+        }
+        for w in web.iter().take(8) {
             s += &format!("- {} : {} ({})\n", w.titre, w.extrait, w.url);
         }
     }
@@ -226,6 +232,7 @@ async fn proposer(etat: &Etat, d: Demande) -> ApiResultat<Value> {
             "ia": false, "web": false, "erreur_ia": null }),
         );
     }
+    let sources = reglages.get("web_sources").cloned().unwrap_or_default();
     let bases_ouvertes = reglages.get("recherche_code").is_none_or(|v| v != "0");
     let web_cfg = web::config(&etat.base).await;
     let ia_cfg = crate::ia::config(&etat.base).await.ok();
@@ -249,7 +256,19 @@ async fn proposer(etat: &Etat, d: Demande) -> ApiResultat<Value> {
         },
         async {
             match &web_cfg {
-                Some(c) => web::chercher(c, &requete).await,
+                Some(c) => {
+                    // Sites fournisseurs choisis par l'entreprise : fouillés en premier.
+                    let (mut maison, general) = tokio::join!(
+                        web::sources::chercher(&sources, &reference, &requete),
+                        web::chercher(c, &requete)
+                    );
+                    for g in general {
+                        if !maison.iter().any(|m| m.url == g.url) {
+                            maison.push(g);
+                        }
+                    }
+                    maison
+                }
                 None => vec![],
             }
         }

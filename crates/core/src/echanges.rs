@@ -155,6 +155,368 @@ impl Base {
         csv_vers_texte(w)
     }
 
+    /// Exporte tout le stock dans un classeur Excel (.xlsx) de plusieurs onglets :
+    /// résumé, articles (avec valeur, état, consommation), à commander,
+    /// par catégorie, par emplacement et mouvements des 90 derniers jours.
+    pub async fn exporter_classeur(&self) -> Resultat<Vec<u8>> {
+        use crate::classeur::{ecrire_xlsx, Cellule as C, Feuille};
+        let produits = self.produits(&FiltreProduits::default()).await?;
+        let devise = self
+            .reglage("devise")
+            .await?
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| match d.trim() {
+                "EUR" => "€".to_string(),
+                "USD" | "CAD" => "$".to_string(),
+                "GBP" => "£".to_string(),
+                "XOF" | "XAF" => "FCFA".to_string(),
+                autre => autre.to_string(),
+            })
+            .unwrap_or_else(|| "€".into());
+        let nom_magasin = self.reglage("nom_entreprise").await?.unwrap_or_default();
+        let maintenant = chrono::Utc::now();
+        let depuis = (maintenant - chrono::Duration::days(90))
+            .format("%Y-%m-%d")
+            .to_string();
+        let mouvements = self
+            .mouvements(&FiltreMouvements {
+                depuis: Some(depuis),
+                limite: Some(20_000),
+                ..Default::default()
+            })
+            .await?
+            .mouvements;
+        let limite_30 = (maintenant - chrono::Duration::days(30)).to_rfc3339();
+        // Sorties sur 30 jours et dernier mouvement, par article.
+        let mut sorties_30: HashMap<i64, f64> = HashMap::new();
+        let mut dernier: HashMap<i64, String> = HashMap::new();
+        for m in &mouvements {
+            let Some(id) = m.produit_id else { continue };
+            if m.type_mouvement == "sortie" && m.date >= limite_30 {
+                *sorties_30.entry(id).or_default() += m.quantite.abs();
+            }
+            let d = dernier.entry(id).or_default();
+            if m.date > *d {
+                *d = m.date.clone();
+            }
+        }
+        let date_lisible = |d: &str| -> String {
+            chrono::DateTime::parse_from_rfc3339(d)
+                .map(|t| {
+                    t.with_timezone(&chrono::Local)
+                        .format("%d/%m/%Y %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|_| d.replace('T', " ").chars().take(16).collect())
+        };
+        let etat = |p: &crate::modeles::Produit| -> &'static str {
+            if p.quantite <= 0.0 {
+                "Rupture"
+            } else if p.stock_bas {
+                "Stock bas"
+            } else {
+                "OK"
+            }
+        };
+        let valeur = |p: &crate::modeles::Produit| p.prix_achat.map(|x| x * p.quantite.max(0.0));
+        // Champs libres : une colonne par nom de champ.
+        let mut cles_champs: Vec<String> = vec![];
+        for p in &produits {
+            for c in &p.champs {
+                if !cles_champs.contains(&c.cle) {
+                    cles_champs.push(c.cle.clone());
+                }
+            }
+        }
+        let texte = |s: &str| {
+            if s.is_empty() {
+                C::Vide
+            } else {
+                C::Texte(s.to_string())
+            }
+        };
+        let montant = |v: Option<f64>| v.map(C::Montant).unwrap_or(C::Vide);
+
+        // Articles
+        let mut titres: Vec<String> = [
+            "Code",
+            "Nom",
+            "Catégorie",
+            "Emplacement",
+            "Quantité",
+            "Unité",
+            "Seuil mini",
+            "État",
+            "Prix d'achat",
+            "Valeur du stock",
+            "Sorties 30 j",
+            "Dernier mouvement",
+            "Autres codes",
+            "Description",
+        ]
+        .map(String::from)
+        .to_vec();
+        titres.extend(cles_champs.iter().cloned());
+        titres.extend(["Créé le", "Modifié le"].map(String::from));
+        let mut articles = Feuille {
+            nom: "Articles".into(),
+            titres,
+            ..Default::default()
+        };
+        for p in &produits {
+            let autres: Vec<&str> = p
+                .codes
+                .iter()
+                .filter(|c| **c != p.code)
+                .map(String::as_str)
+                .collect();
+            let mut l = vec![
+                C::Texte(p.code.clone()),
+                C::Texte(p.nom.clone()),
+                texte(p.categorie_nom.as_deref().unwrap_or("")),
+                texte(p.emplacement_nom.as_deref().unwrap_or("")),
+                C::Nombre(p.quantite),
+                texte(&p.unite),
+                C::Nombre(p.seuil_min),
+                C::Texte(etat(p).into()),
+                montant(p.prix_achat),
+                montant(valeur(p)),
+                C::Nombre(sorties_30.get(&p.id).copied().unwrap_or(0.0)),
+                dernier
+                    .get(&p.id)
+                    .map(|d| C::Texte(date_lisible(d)))
+                    .unwrap_or(C::Vide),
+                texte(&autres.join(", ")),
+                texte(&p.description),
+            ];
+            for cle in &cles_champs {
+                l.push(texte(
+                    p.champs
+                        .iter()
+                        .find(|c| &c.cle == cle)
+                        .map(|c| c.valeur.as_str())
+                        .unwrap_or(""),
+                ));
+            }
+            l.push(C::Texte(date_lisible(&p.cree_le)));
+            l.push(C::Texte(date_lisible(&p.modifie_le)));
+            articles.lignes.push(l);
+        }
+
+        // À commander
+        let champ = |p: &crate::modeles::Produit, mots: &[&str]| -> String {
+            p.champs
+                .iter()
+                .find(|c| {
+                    let k = crate::import_fichier::normaliser(&c.cle);
+                    mots.iter().any(|m| k.contains(m))
+                })
+                .map(|c| c.valeur.clone())
+                .unwrap_or_default()
+        };
+        let mut a_commander = Feuille {
+            nom: "À commander".into(),
+            titres: [
+                "Code",
+                "Nom",
+                "Quantité",
+                "Seuil mini",
+                "Manque",
+                "Sorties 30 j",
+                "Fournisseur",
+                "Référence fournisseur",
+                "Prix d'achat",
+                "Coût estimé",
+                "Emplacement",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..Default::default()
+        };
+        let mut bas: Vec<&crate::modeles::Produit> = produits
+            .iter()
+            .filter(|p| p.stock_bas || p.quantite <= 0.0)
+            .collect();
+        bas.sort_by(|a, b| a.quantite.total_cmp(&b.quantite));
+        for p in bas {
+            let manque = (p.seuil_min - p.quantite).max(0.0);
+            a_commander.lignes.push(vec![
+                C::Texte(p.code.clone()),
+                C::Texte(p.nom.clone()),
+                C::Nombre(p.quantite),
+                C::Nombre(p.seuil_min),
+                C::Nombre(manque),
+                C::Nombre(sorties_30.get(&p.id).copied().unwrap_or(0.0)),
+                texte(&champ(p, &["fournisseur"])),
+                texte(&champ(p, &["reference", "ref"])),
+                montant(p.prix_achat),
+                montant(p.prix_achat.map(|x| x * manque)),
+                texte(p.emplacement_nom.as_deref().unwrap_or("")),
+            ]);
+        }
+
+        // Regroupements par catégorie et par emplacement.
+        let regrouper = |nom: &str, cle: &dyn Fn(&crate::modeles::Produit) -> String| {
+            let mut groupes: Vec<(String, usize, f64, usize, f64)> = vec![];
+            for p in &produits {
+                let k = cle(p);
+                let i = match groupes.iter().position(|g| g.0 == k) {
+                    Some(i) => i,
+                    None => {
+                        groupes.push((k, 0, 0.0, 0, 0.0));
+                        groupes.len() - 1
+                    }
+                };
+                let g = &mut groupes[i];
+                g.1 += 1;
+                g.2 += p.quantite;
+                if p.stock_bas || p.quantite <= 0.0 {
+                    g.3 += 1;
+                }
+                g.4 += valeur(p).unwrap_or(0.0);
+            }
+            groupes.sort_by_key(|a| a.0.to_lowercase());
+            Feuille {
+                nom: format!("Par {}", nom.to_lowercase()),
+                titres: [nom, "Articles", "Quantité totale", "À commander", "Valeur"]
+                    .map(String::from)
+                    .to_vec(),
+                lignes: groupes
+                    .into_iter()
+                    .map(|g| {
+                        vec![
+                            C::Texte(g.0),
+                            C::Nombre(g.1 as f64),
+                            C::Nombre(g.2),
+                            C::Nombre(g.3 as f64),
+                            C::Montant(g.4),
+                        ]
+                    })
+                    .collect(),
+                largeurs: vec![],
+            }
+        };
+        let sans = |s: Option<&str>, defaut: &str| {
+            s.filter(|s| !s.is_empty()).unwrap_or(defaut).to_string()
+        };
+        let par_categorie = regrouper("Catégorie", &|p| {
+            sans(p.categorie_nom.as_deref(), "(sans catégorie)")
+        });
+        let par_emplacement = regrouper("Emplacement", &|p| {
+            sans(p.emplacement_nom.as_deref(), "(sans emplacement)")
+        });
+
+        // Mouvements
+        let type_lisible = |t: &str| match t {
+            "entree" => "Entrée",
+            "sortie" => "Sortie",
+            "inventaire" => "Inventaire",
+            "transfert" => "Transfert",
+            _ => "",
+        };
+        let mut feuille_mouvements = Feuille {
+            nom: "Mouvements (90 j)".into(),
+            titres: [
+                "Date",
+                "Type",
+                "Code",
+                "Article",
+                "Quantité",
+                "Stock avant",
+                "Stock après",
+                "De",
+                "Vers",
+                "Par",
+                "Note",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ..Default::default()
+        };
+        for m in &mouvements {
+            feuille_mouvements.lignes.push(vec![
+                C::Texte(date_lisible(&m.date)),
+                C::Texte(
+                    Some(type_lisible(&m.type_mouvement))
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or(&m.type_mouvement)
+                        .to_string(),
+                ),
+                C::Texte(m.produit_code.clone()),
+                C::Texte(m.produit_nom.clone()),
+                C::Nombre(m.quantite),
+                C::Nombre(m.stock_avant),
+                C::Nombre(m.stock_apres),
+                texte(m.emplacement_source.as_deref().unwrap_or("")),
+                texte(m.emplacement_dest.as_deref().unwrap_or("")),
+                texte(&m.utilisateur_nom),
+                texte(&m.note),
+            ]);
+        }
+
+        // Résumé
+        let ruptures = produits.iter().filter(|p| p.quantite <= 0.0).count();
+        let stock_bas = produits
+            .iter()
+            .filter(|p| p.stock_bas && p.quantite > 0.0)
+            .count();
+        let valeur_totale: f64 = produits.iter().filter_map(valeur).sum();
+        let sans_prix = produits.iter().filter(|p| p.prix_achat.is_none()).count();
+        let sorties: f64 = sorties_30.values().sum();
+        let ligne = |k: &str, v: C| vec![C::Gras(k.to_string()), v];
+        let mut resume = Feuille {
+            nom: "Résumé".into(),
+            largeurs: vec![34.0, 26.0],
+            ..Default::default()
+        };
+        resume.lignes = vec![
+            vec![C::Gras(if nom_magasin.trim().is_empty() {
+                "Scantock — état du stock".to_string()
+            } else {
+                format!("{} — état du stock", nom_magasin.trim())
+            })],
+            ligne(
+                "Exporté le",
+                C::Texte(chrono::Local::now().format("%d/%m/%Y à %H:%M").to_string()),
+            ),
+            vec![],
+            ligne("Articles", C::Nombre(produits.len() as f64)),
+            ligne(
+                "Quantité totale en stock",
+                C::Nombre(produits.iter().map(|p| p.quantite).sum()),
+            ),
+            ligne("Valeur du stock (prix d'achat)", C::Montant(valeur_totale)),
+            ligne("Articles sans prix d'achat", C::Nombre(sans_prix as f64)),
+            ligne("En rupture", C::Nombre(ruptures as f64)),
+            ligne("Sous le seuil minimum", C::Nombre(stock_bas as f64)),
+            ligne(
+                "Lignes à commander",
+                C::Nombre(a_commander.lignes.len() as f64),
+            ),
+            ligne("Sorties sur 30 jours (quantité)", C::Nombre(sorties)),
+            ligne(
+                "Mouvements sur 90 jours",
+                C::Nombre(mouvements.len() as f64),
+            ),
+            vec![],
+            vec![C::Texte(
+                "Onglets : Articles, À commander, Par catégorie, Par emplacement, Mouvements."
+                    .into(),
+            )],
+        ];
+        ecrire_xlsx(
+            &[
+                resume,
+                articles,
+                a_commander,
+                par_categorie,
+                par_emplacement,
+                feuille_mouvements,
+            ],
+            &devise,
+        )
+    }
+
     /// Exporte l'historique des mouvements en CSV.
     pub async fn exporter_mouvements_csv(&self, f: &FiltreMouvements) -> Resultat<String> {
         let mut filtre = f.clone();
