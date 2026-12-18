@@ -1,7 +1,7 @@
 // Composants d'interface réutilisés par plusieurs pages.
 
-import { api, apiFichier, chargerImage } from "./api";
-import { champ, fenetre, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
+import { api, apiFichier, chargerImage, ErreurApi } from "./api";
+import { champ, confirmer, fenetre, h, icone, liste, occupe, remplacer, toast, type Enfant } from "./dom";
 import { chargerReferentiels, devise, etat, peut, suiviPrix, unites } from "./etat";
 import { dateRelative, montant, nombre, t } from "./i18n";
 import { allerA } from "./navigation";
@@ -501,9 +501,29 @@ export function formulaireProduit(
               champs,
             };
             if (creation) donnees.quantite = nombreOuNull(qte.value) ?? 0;
-            let p = initial
-              ? await api<Produit>("PUT", `/produits/${initial.id}`, donnees)
-              : await api<Produit>("POST", "/produits", donnees);
+            let p: Produit;
+            try {
+              p = initial
+                ? await api<Produit>("PUT", `/produits/${initial.id}`, donnees)
+                : await api<Produit>("POST", "/produits", donnees);
+            } catch (e) {
+              // Même nom qu'un article existant : pas de doublon. Si un code a été
+              // scanné, on propose de l'ajouter à l'article existant.
+              if (!(e instanceof ErreurApi) || e.code !== "nom_existant" || !e.produitId) throw e;
+              const existantId = e.produitId;
+              const nouveauCode = donnees.code;
+              if (creation && nouveauCode) {
+                const ok = await confirmer(`${e.message} ${t("produit.doublon_ajouter_code", { code: nouveauCode })}`, t("produit.doublon_ajouter"));
+                if (!ok) return;
+                const existant = await api<Produit>("POST", `/produits/${existantId}/codes`, { code: nouveauCode });
+                toast(t("produit.doublon_code_ajoute", { code: nouveauCode, nom: existant.nom }), "succes");
+                surEnregistre(existant);
+                return;
+              }
+              const voir = await confirmer(e.message, t("produit.doublon_voir"));
+              if (voir) allerA(`produit/${existantId}`);
+              return;
+            }
             if (photoChoisie) {
               try {
                 p = await apiFichier<Produit>("POST", `/produits/${p.id}/photo`, blobDepuisDataUri(photoChoisie), "application/octet-stream");

@@ -134,6 +134,10 @@ pub fn routes() -> Router<Etat> {
             post(creer_produit_distant),
         )
         .route(
+            "/scan-distant/{jeton}/produits/{id}/codes",
+            post(ajouter_code_distant),
+        )
+        .route(
             "/scan-distant/{jeton}/fiche",
             post(crate::fiche::fiche_distante),
         )
@@ -166,6 +170,7 @@ pub fn routes() -> Router<Etat> {
             "/produits/{id}/photo",
             post(envoyer_photo).delete(supprimer_photo),
         )
+        .route("/produits/{id}/codes", post(ajouter_code))
         .route("/photos/{fichier}", get(photo))
         .route("/codes/interne", post(code_interne))
         // Mouvements
@@ -1457,6 +1462,45 @@ async fn arreter_scan_distant(
 ) -> StatusCode {
     etat.supprimer_appairage(&jeton);
     StatusCode::NO_CONTENT
+}
+
+#[derive(serde::Deserialize)]
+struct NouveauCode {
+    code: String,
+}
+
+/// Ajoute un code à un article existant (au lieu d'en créer un doublon).
+async fn ajouter_code(
+    State(etat): State<Etat>,
+    auth: Auth,
+    PathFr(id): PathFr<i64>,
+    JsonFr(d): JsonFr<NouveauCode>,
+) -> ApiResultat<Json<Produit>> {
+    let u = auth.exiger(Role::Utilisateur)?;
+    produit_autorise(&etat, u, id).await?;
+    let p = etat.base.ajouter_code(id, &d.code).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok(Json(p))
+}
+
+/// Même chose depuis le téléphone (poste de scan ou téléphone relié).
+async fn ajouter_code_distant(
+    State(etat): State<Etat>,
+    PathFr((jeton, id)): PathFr<(String, i64)>,
+    JsonFr(d): JsonFr<NouveauCode>,
+) -> ApiResultat<Json<Produit>> {
+    let a = etat.appairage(&jeton).ok_or_else(appairage_expire)?;
+    if !a.peut_creer {
+        return Err(Erreur::Interdit.into());
+    }
+    let auteur = etat.base.utilisateur(a.utilisateur_id).await?;
+    if auteur.role < Role::Utilisateur {
+        return Err(Erreur::Interdit.into());
+    }
+    produit_autorise(&etat, &auteur, id).await?;
+    let p = etat.base.ajouter_code(id, &d.code).await?;
+    etat.diffuser(Evenement::Produit(p.clone()));
+    Ok(Json(p))
 }
 
 /// Ajout / retrait décidé sur le téléphone (au nom de l'utilisateur du PC).

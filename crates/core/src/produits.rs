@@ -233,6 +233,27 @@ async fn verifier_references(
 }
 
 /// Remplace l'ensemble des codes d'un produit.
+/// Article (autre que `sauf_id`) portant le même nom, à la casse, aux accents et
+/// aux espaces près : « Vis inox 4x40 » = « vis  INOX 4X40 ».
+async fn verifier_nom_libre(conn: &mut SqliteConnection, nom: &str, sauf_id: i64) -> Resultat<()> {
+    let cible = crate::import_fichier::normaliser(nom);
+    if cible.is_empty() {
+        return Ok(());
+    }
+    let tous: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT id, nom, code FROM produits WHERE id <> ?")
+            .bind(sauf_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    if let Some((id, nom, code)) = tous
+        .into_iter()
+        .find(|(_, n, _)| crate::import_fichier::normaliser(n) == cible)
+    {
+        return Err(Erreur::NomExistant { id, nom, code });
+    }
+    Ok(())
+}
+
 async fn ecrire_codes(
     conn: &mut SqliteConnection,
     produit_id: i64,
@@ -405,6 +426,19 @@ impl Base {
     }
 
     /// Produit par code (principal ou secondaire). Renvoie `None` si le code est inconnu.
+    /// Article portant ce nom (à la casse, aux accents et aux espaces près).
+    pub async fn produit_par_nom(&self, nom: &str) -> Resultat<Option<Produit>> {
+        let resultat = {
+            let mut conn = self.pool.acquire().await?;
+            verifier_nom_libre(&mut conn, nom, -1).await
+        };
+        match resultat {
+            Err(Erreur::NomExistant { id, .. }) => Ok(Some(self.produit(id).await?)),
+            Err(e) => Err(e),
+            Ok(()) => Ok(None),
+        }
+    }
+
     pub async fn produit_par_code(&self, code: &str) -> Resultat<Option<Produit>> {
         let code = nettoyer_code(code);
         if code.is_empty() {
@@ -442,6 +476,7 @@ impl Base {
         let mut tx = self.pool.begin().await?;
         verifier_references(&mut tx, v.categorie_id, v.emplacement_id).await?;
         verifier_codes_libres(&mut tx, &codes, -1).await?;
+        verifier_nom_libre(&mut tx, &v.nom, -1).await?;
         let id = sqlx::query(
             "INSERT INTO produits (code, nom, description, categorie_id, emplacement_id, unite, \
              quantite, seuil_min, prix_achat, cree_le, modifie_le) \
@@ -491,6 +526,34 @@ impl Base {
     }
 
     /// Modifie un produit. La quantité n'est pas modifiable ici : utiliser les mouvements.
+    /// Ajoute un code (code-barres d'un autre conditionnement, d'un autre fournisseur…)
+    /// à un article existant, au lieu de créer un doublon.
+    pub async fn ajouter_code(&self, id: i64, code: &str) -> Resultat<Produit> {
+        let code = crate::base::nettoyer_code(code);
+        if code.is_empty() {
+            return Err(Erreur::invalide("Code vide"));
+        }
+        let p = self.produit(id).await?;
+        if p.codes.contains(&code) {
+            return Ok(p);
+        }
+        let mut tx = self.pool.begin().await?;
+        verifier_codes_libres(&mut tx, std::slice::from_ref(&code), id).await?;
+        sqlx::query("INSERT INTO codes_produit (produit_id, code) VALUES (?, ?)")
+            .bind(id)
+            .bind(&code)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| Erreur::depuis_sqlx(e, "Ce code est déjà utilisé par un autre produit"))?;
+        sqlx::query("UPDATE produits SET modifie_le = ? WHERE id = ?")
+            .bind(maintenant())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.produit(id).await
+    }
+
     pub async fn modifier_produit(&self, id: i64, d: &DonneesProduit) -> Resultat<Produit> {
         let v = valider(d)?;
         let actuel = self.produit(id).await?;
@@ -514,6 +577,7 @@ impl Base {
         let mut tx = self.pool.begin().await?;
         verifier_references(&mut tx, v.categorie_id, v.emplacement_id).await?;
         verifier_codes_libres(&mut tx, &codes, id).await?;
+        verifier_nom_libre(&mut tx, &v.nom, id).await?;
         sqlx::query(
             "UPDATE produits SET code = ?, nom = ?, description = ?, categorie_id = ?, \
              emplacement_id = ?, unite = ?, seuil_min = ?, prix_achat = ?, modifie_le = ? \

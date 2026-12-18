@@ -6,7 +6,7 @@
 // le créer (ici, avec une photo, ou sur le PC) : jamais sur les deux à la fois.
 
 import { api, apiFichier, ErreurApi, urlApi } from "../api";
-import { champ, fenetre, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
+import { champ, confirmer, fenetre, h, icone, liste, occupe, remplacer, toast, toastErreur } from "../dom";
 import { nombre, t } from "../i18n";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
 import type { Categorie, Emplacement, Produit } from "../types";
@@ -386,15 +386,27 @@ export function pageTelecommande(racine: HTMLElement, jeton: string, categorieId
             submit: (ev) => {
               ev.preventDefault();
               void occupe(creer, async () => {
-                let p = await api<Produit>("POST", `${chemin}/produits`, {
-                  code,
-                  nom: nom.value,
-                  categorie_id: categorie.value ? Number(categorie.value) : null,
-                  emplacement_id: emplacement.value ? Number(emplacement.value) : null,
-                  unite: unite.value,
-                  quantite: nombreOu(quantite.value, 0),
-                  seuil_min: nombreOu(seuil.value, 0),
-                });
+                let p: Produit;
+                try {
+                  p = await api<Produit>("POST", `${chemin}/produits`, {
+                    code,
+                    nom: nom.value,
+                    categorie_id: categorie.value ? Number(categorie.value) : null,
+                    emplacement_id: emplacement.value ? Number(emplacement.value) : null,
+                    unite: unite.value,
+                    quantite: nombreOu(quantite.value, 0),
+                    seuil_min: nombreOu(seuil.value, 0),
+                  });
+                } catch (e) {
+                  // Même nom qu'un article existant : on ajoute plutôt ce code à cet article.
+                  if (!(e instanceof ErreurApi) || e.code !== "nom_existant" || !e.produitId) throw e;
+                  const ok = await confirmer(`${e.message} ${t("produit.doublon_ajouter_code", { code })}`, t("produit.doublon_ajouter"));
+                  if (!ok) return;
+                  const existant = await api<Produit>("POST", `${chemin}/produits/${e.produitId}/codes`, { code });
+                  bip(true);
+                  afficherProduit(existant, t("produit.doublon_code_ajoute", { code, nom: existant.nom }));
+                  return;
+                }
                 if (photo) {
                   try {
                     p = await apiFichier<Produit>("POST", `${chemin}/produits/${p.id}/photo`, photo, photo.type || "image/jpeg");

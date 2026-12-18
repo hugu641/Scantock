@@ -569,3 +569,83 @@ async fn les_reglages_de_l_assistant_ia_sont_acceptes() {
     b.modifier_reglages(&v).await.unwrap();
     assert_eq!(b.reglages().await.unwrap()["ia_modele"], "mon-modele");
 }
+
+#[tokio::test]
+async fn pas_de_doublon_de_nom_meme_avec_un_autre_code() {
+    let b = base().await;
+    let vis = b
+        .creer_produit(
+            &DonneesProduit {
+                code: Some("111".into()),
+                nom: "Vis inox 4x40".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("création");
+    // Même nom (casse, accents et espaces près), autre code : refusé.
+    let e = b
+        .creer_produit(
+            &DonneesProduit {
+                code: Some("222".into()),
+                nom: "  vis  INOX 4X40 ".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect_err("doublon");
+    assert!(
+        matches!(e, Erreur::NomExistant { id, .. } if id == vis.id),
+        "{e}"
+    );
+    // Renommer un autre article avec ce nom : refusé aussi.
+    let autre = produit(&b, "333", 1.0).await;
+    let e = b
+        .modifier_produit(
+            autre.id,
+            &DonneesProduit {
+                nom: "Vis inox 4x40".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("renommage en doublon");
+    assert!(matches!(e, Erreur::NomExistant { .. }));
+    // Le nouveau code s'ajoute à l'article existant.
+    let p = b.ajouter_code(vis.id, "222").await.expect("ajout du code");
+    assert_eq!(p.codes, vec!["111".to_string(), "222".to_string()]);
+    assert_eq!(b.produit_par_code("222").await.unwrap().unwrap().id, vis.id);
+    // Code déjà pris par un autre article : refusé.
+    assert!(b.ajouter_code(vis.id, "333").await.is_err());
+
+    // Import : même nom, code inconnu → pas de nouvel article, le code s'ajoute.
+    let r = b
+        .importer_lignes(
+            vec![crate::echanges::LigneImport {
+                code: Some("444".into()),
+                nom: "VIS INOX 4x40".into(),
+                description: None,
+                categorie: None,
+                emplacement: None,
+                unite: None,
+                quantite: Some(5.0),
+                seuil: None,
+                prix: None,
+                codes: None,
+                champs: None,
+            }],
+            crate::echanges::ModeQuantite::Ajouter,
+            None,
+        )
+        .await
+        .expect("import");
+    assert_eq!((r.crees, r.modifies), (0, 1), "{:?}", r.erreurs);
+    let p = b.produit(vis.id).await.unwrap();
+    assert_eq!(
+        p.codes,
+        vec!["111".to_string(), "222".to_string(), "444".to_string()]
+    );
+    assert_eq!(p.quantite, 5.0);
+}

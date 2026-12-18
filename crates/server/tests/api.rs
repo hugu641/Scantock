@@ -1343,3 +1343,48 @@ async fn l_ia_lit_les_documents_range_et_remplit_les_fiches() {
     .await;
     assert_ne!(r["web_cle"], "k");
 }
+
+#[tokio::test]
+async fn pas_deux_articles_du_meme_nom() {
+    let app = app().await;
+    let j = installer(&app).await;
+    let j = Some(j.as_str());
+
+    let (s, p) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        j,
+        Some(json!({"code": "111", "nom": "Vis inox 4x40"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{p}");
+    let id = p["id"].as_i64().expect("id");
+
+    // Même nom (casse, accents, espaces près), autre code : refusé.
+    let (s, v) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        j,
+        Some(json!({"code": "222", "nom": "  VIS INOX  4x40 "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    assert_eq!(v["code"], "nom_existant");
+    assert_eq!(v["produit_id"], id);
+
+    // Le code scanné s'ajoute à l'article existant.
+    let (s, v) = appel(
+        &app,
+        "POST",
+        &format!("/api/v1/produits/{id}/codes"),
+        j,
+        Some(json!({"code": "222"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = appel(&app, "GET", "/api/v1/produits/code/222", j, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["id"], id);
+}

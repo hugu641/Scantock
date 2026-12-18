@@ -14,6 +14,8 @@ pub struct ApiErreur {
     pub statut: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// Article concerné (doublon de nom : l'article qui existe déjà).
+    pub produit_id: Option<i64>,
 }
 
 impl ApiErreur {
@@ -23,6 +25,7 @@ impl ApiErreur {
             statut,
             code,
             message: message.into(),
+            produit_id: None,
         }
     }
 
@@ -53,6 +56,11 @@ impl From<Erreur> for ApiErreur {
             Erreur::Introuvable(_) => (StatusCode::NOT_FOUND, "introuvable"),
             Erreur::Invalide(_) => (StatusCode::BAD_REQUEST, "invalide"),
             Erreur::Conflit(_) => (StatusCode::CONFLICT, "conflit"),
+            Erreur::NomExistant { id, .. } => {
+                let mut a = Self::new(StatusCode::CONFLICT, "nom_existant", e.to_string());
+                a.produit_id = Some(*id);
+                return a;
+            }
             Erreur::StockInsuffisant { .. } => (StatusCode::CONFLICT, "stock_insuffisant"),
             Erreur::PinIncorrect => (StatusCode::UNAUTHORIZED, "pin_incorrect"),
             Erreur::TropDeTentatives(_) => (StatusCode::TOO_MANY_REQUESTS, "trop_de_tentatives"),
@@ -102,7 +110,10 @@ impl IntoResponse for ApiErreur {
     fn into_response(self) -> Response {
         (
             self.statut,
-            Json(json!({ "erreur": self.message, "code": self.code })),
+            Json(match self.produit_id {
+                Some(id) => json!({ "erreur": self.message, "code": self.code, "produit_id": id }),
+                None => json!({ "erreur": self.message, "code": self.code }),
+            }),
         )
             .into_response()
     }

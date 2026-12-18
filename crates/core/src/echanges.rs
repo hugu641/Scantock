@@ -361,10 +361,27 @@ impl Base {
             Some(e) => self.emplacement_par_nom_ou_creer(e).await?,
             None => None,
         };
-        let existant = match &l.code {
+        let mut l = l;
+        let mut existant = match &l.code {
             Some(c) => self.produit_par_code(c).await?,
             None => None,
         };
+        // Même nom qu'un article existant mais autre code : pas de doublon, le code
+        // du fichier s'ajoute à l'article existant.
+        if existant.is_none() && !l.nom.trim().is_empty() {
+            if let Some(p) = self.produit_par_nom(&l.nom).await? {
+                if let Some(c) = l.code.take() {
+                    let mut codes: Vec<String> =
+                        p.codes.iter().filter(|x| **x != p.code).cloned().collect();
+                    codes.extend(l.codes.take().unwrap_or_default());
+                    codes.push(c);
+                    codes.retain(|x| *x != p.code);
+                    codes.dedup();
+                    l.codes = Some(codes);
+                }
+                existant = Some(p);
+            }
+        }
         match existant {
             None => {
                 self.creer_produit(

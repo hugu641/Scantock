@@ -20,6 +20,10 @@ pub enum Erreur {
     #[error("{0}")]
     Conflit(String),
 
+    /// Un autre article porte déjà ce nom (doublon refusé).
+    #[error("Un article « {nom} » existe déjà (code {code}) : deux articles ne peuvent pas porter le même nom.")]
+    NomExistant { id: i64, nom: String, code: String },
+
     /// Stock insuffisant pour effectuer une sortie.
     #[error("Stock insuffisant : {disponible} {unite} disponible(s), {demande} demandé(s)")]
     StockInsuffisant {

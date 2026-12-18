@@ -15,6 +15,8 @@ export class ErreurApi extends Error {
     message: string,
     public statut: number,
     public code: string,
+    /** Article concerné (ex. : article du même nom déjà existant). */
+    public produitId: number | null = null,
   ) {
     super(message);
   }
@@ -212,8 +214,13 @@ async function lire<T>(r: ReponseBrute): Promise<T> {
     donnees = null;
   }
   if (r.statut >= 200 && r.statut < 300) return donnees as T;
-  const obj = (donnees ?? {}) as { erreur?: string; code?: string };
-  const err = new ErreurApi(obj.erreur ?? t("erreur.serveur", { statut: r.statut }), r.statut, obj.code ?? "inconnu");
+  const obj = (donnees ?? {}) as { erreur?: string; code?: string; produit_id?: number };
+  const err = new ErreurApi(
+    obj.erreur ?? t("erreur.serveur", { statut: r.statut }),
+    r.statut,
+    obj.code ?? "inconnu",
+    obj.produit_id ?? null,
+  );
   if (r.statut === 401 && err.code === "non_authentifie" && jeton) {
     surDeconnexion?.();
   }

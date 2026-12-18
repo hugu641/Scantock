@@ -35,7 +35,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - ⚡ **Action à chaque scan** : choisissez *Ajouter*, *Retirer* ou *Compter* (avec la quantité par scan), puis enchaînez les articles : le stock se met à jour tout seul.
 - 🔄 **Temps réel** : tous les appareils voient chaque mouvement instantanément (WebSocket, reconnexion automatique).
 - ➕➖ **Entrées, sorties, inventaires et transferts** entre emplacements, avec historique complet et filtrable. Une sortie ne peut jamais rendre le stock négatif.
-- 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`.
+- 🏷️ **Plusieurs codes par produit** : EAN du fabricant **et** étiquette interne `STK-000001`. **Pas de doublon** : un article ne peut pas être créé deux fois sous le même nom (majuscules, accents et espaces ignorés), même avec un autre code-barres ; Scantock propose alors d'**ajouter le nouveau code à l'article existant** (l'import fusionne de la même façon).
 - 🖨️ **Étiquettes** QR code ou Code128, en planches A4 ou sur imprimante d'étiquettes (formats configurables) : tri, regroupement par catégorie ou emplacement (une page par groupe), une étiquette par unité en stock, choix des pages à imprimer.
 - 🔔 **Alertes de stock bas sur les téléphones** (application gratuite ntfy) et/ou **par e-mail**, dès qu'un article passe sous son seuil.
 - 📊 Tableau de bord : nombre d'articles, ruptures, stock bas, derniers mouvements (valeur du stock en option).
