@@ -474,7 +474,7 @@ function sectionConnexion(): HTMLElement {
 
 // --------------------------------------------------------- Postes de scan
 
-interface PosteScan {
+export interface PosteScan {
   id: number;
   nom: string;
   utilisateur_id: number;
@@ -484,7 +484,7 @@ interface PosteScan {
 }
 
 /** Lien d'un poste (première adresse du serveur, sinon l'adresse de cette page). */
-function lienPoste(p: PosteScan): string {
+export function lienPoste(p: PosteScan): string {
   return p.urls[0] ?? `${window.location.origin}/#/telecommande/${p.jeton}`;
 }
 

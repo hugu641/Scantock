@@ -7,6 +7,7 @@ import { devise, ecrireLocal, etat, lireLocal, peut, suiviPrix } from "../etat";
 import { montant, t } from "../i18n";
 import type { Parametres } from "../main";
 import type { InfoConnexion, Produit } from "../types";
+import { lienPoste, type PosteScan } from "./reglages";
 
 /** Format d'étiquette (dimensions en millimètres). */
 interface Format {
@@ -397,15 +398,30 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   };
 
   // Étiquettes « catégorie » : un QR qui, scanné, ouvre la liste des articles de la
-  // catégorie (page Stock filtrée) où chacun s'ajoute ou se retire. Pour tout utilisateur.
+  // catégorie où chacun s'ajoute ou se retire. Comme dans Réglages › Postes de scan, le
+  // QR passe par un poste : n'importe quel téléphone s'en sert sans compte ni code PIN.
+  // Sans poste (ou pour un non-administrateur), il ouvre la page Stock (connexion requise).
   type Cat = (typeof etat.categories)[number];
+  let postes: PosteScan[] = [];
+  let posteChoisi: PosteScan | null = null;
   const etiquetteCategorie = (c: Cat): Etiquette => ({
     code: `cat:${c.id}`,
     nom: c.nom,
     detail: "",
     couleur: c.couleur,
-    lien: `${baseLien}/#/stock?categorie_id=${c.id}`,
+    lien: posteChoisi ? `${lienPoste(posteChoisi)}/categorie/${c.id}` : `${baseLien}/#/stock?categorie_id=${c.id}`,
   });
+  /** Recalcule les QR « catégorie » déjà ajoutés (après un changement de poste). */
+  const majQrCategories = () => {
+    let change = false;
+    for (const c of etat.categories) {
+      if (selection.has(`cat:${c.id}`)) {
+        selection.set(`cat:${c.id}`, etiquetteCategorie(c));
+        change = true;
+      }
+    }
+    if (change) void apercu();
+  };
   const ajouterCategorie = (c: Cat) => {
     selection.set(`cat:${c.id}`, etiquetteCategorie(c));
     majSelection();
@@ -571,11 +587,58 @@ export function pageEtiquettes(conteneur: HTMLElement, params: Parametres): () =
   });
 
   // ---------------------------------------------------- QR par catégorie
+  // Choix du poste de scan utilisé par les QR (administrateurs).
+  const zonePoste = h("div", { class: "choix-poste-qr" });
+  const afficherPostes = () => {
+    if (!peut("admin")) {
+      remplacer(zonePoste, h("p", { class: "discret petit" }, t("etiquettes.qr_sans_poste_compte")));
+      return;
+    }
+    if (!postes.length) {
+      const creerPoste = h("button", { class: "btn btn-petit btn-primaire", type: "button" }, icone("plus"), t("etiquettes.qr_creer_poste"));
+      creerPoste.addEventListener("click", () =>
+        void occupe(creerPoste, async () => {
+          await api("POST", "/postes-scan", { nom: t("etiquettes.qr_nom_poste"), utilisateur_id: null });
+          await chargerPostes();
+          toast(t("etiquettes.qr_poste_cree"), "succes");
+        }),
+      );
+      remplacer(zonePoste, h("p", { class: "discret petit" }, t("etiquettes.qr_aucun_poste")), creerPoste);
+      return;
+    }
+    const choix = liste(
+      [
+        ...postes.map((p) => ({ valeur: String(p.id), libelle: t("etiquettes.qr_poste_option", { nom: p.nom, compte: p.utilisateur }) })),
+        { valeur: "", libelle: t("etiquettes.qr_sans_poste") },
+      ],
+      posteChoisi ? String(posteChoisi.id) : "",
+      { "aria-label": t("etiquettes.qr_poste") },
+    );
+    choix.addEventListener("change", () => {
+      posteChoisi = postes.find((p) => String(p.id) === choix.value) ?? null;
+      ecrireLocal("etiquettes:poste", choix.value);
+      majQrCategories();
+      aide.textContent = t(posteChoisi ? "etiquettes.qr_poste_aide" : "etiquettes.qr_sans_poste_aide");
+    });
+    const aide = h("small", { class: "aide" }, t(posteChoisi ? "etiquettes.qr_poste_aide" : "etiquettes.qr_sans_poste_aide"));
+    remplacer(zonePoste, champ(t("etiquettes.qr_poste"), choix), aide);
+  };
+  const chargerPostes = async () => {
+    if (!peut("admin")) return afficherPostes();
+    postes = await api<PosteScan[]>("GET", "/postes-scan").catch(() => []);
+    const memo = lireLocal("etiquettes:poste");
+    posteChoisi = memo === "" ? null : (postes.find((p) => String(p.id) === memo) ?? postes[0] ?? null);
+    afficherPostes();
+    majQrCategories();
+  };
+  void chargerPostes();
+
   const panneauCategories = h(
     "details",
     { class: "ajout-filtre ajout-categories" },
     h("summary", null, t("etiquettes.qr_categories")),
     h("p", { class: "discret petit" }, t("etiquettes.qr_categories_aide")),
+    zonePoste,
     etat.categories.length
       ? h(
           "div",
