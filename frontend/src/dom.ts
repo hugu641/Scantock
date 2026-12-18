@@ -109,6 +109,7 @@ const ICONES: Record<string, string> = {
   rafale: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
   idee: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
   ok: '<path d="M20 6 9 17l-5-5"/>',
+  livraison: '<path d="M1 4h14v12H1zM15 8h4l3 4v4h-7z"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   aide: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
 };

@@ -42,6 +42,7 @@ Scantock est une application de gestion de stock open source et auto-hébergée.
 - 🧩 **Générique** : catégories et emplacements (créables directement depuis la fiche article), unités (pièce, m, kg, L…), champs personnalisés (fournisseur, taille, référence…), photos, suivi des prix en option.
 - 👥 **Utilisateurs** avec connexion rapide par code PIN et rôles (administrateur, utilisateur, lecture seule).
 - 🧠 **Import intelligent, tous formats** : **Excel, LibreOffice, CSV, Google Sheets, Word, PDF, texte… et même une photo de bon de livraison**. L'assistant comprend tout seul le tableau ; avec l'IA, il lit les documents article par article et **range chaque article dans une catégorie**.
+- 🚚 **Bons de livraison** : prenez le bon en photo (ou envoyez le PDF) ; l'IA lit chaque ligne, **retrouve les articles déjà en stock** (code, référence fournisseur ou nom), propose de **créer les autres** (avec fournisseur, référence, catégorie et unité) et ignore les frais de port. Vous vérifiez, puis tout entre en stock en un clic, avec le numéro du bon dans l'historique (*Stock › Bon de livraison*).
 - 🔎 **Fiche automatique d'après la référence** : saisissez la référence exacte ou scannez le code-barres, Scantock cherche le produit (bases ouvertes, Internet, IA) et propose **nom, description, catégorie, caractéristiques et photos** à valider.
 - 📤 **Import / export CSV** compatible Excel (séparateur `;`, UTF-8 avec BOM) et **sauvegarde / restauration** en un clic.
 - 🌗 Interface moderne, responsive (téléphone, tablette, PC), thème clair / sombre automatique.

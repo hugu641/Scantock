@@ -4878,7 +4878,7 @@ dependencies = [
 
 [[package]]
 name = "scantock-app"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4910,7 +4910,7 @@ dependencies = [
 
 [[package]]
 name = "scantock-core"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4934,7 +4934,7 @@ dependencies = [
 
 [[package]]
 name = "scantock-server"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "axum",

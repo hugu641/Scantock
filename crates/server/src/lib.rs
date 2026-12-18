@@ -15,6 +15,7 @@ pub mod etat;
 pub mod fiche;
 pub mod ia;
 pub mod import_assistant;
+pub mod livraison;
 pub mod maj;
 pub mod push;
 pub mod recherche;

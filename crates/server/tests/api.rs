@@ -1176,7 +1176,13 @@ async fn fausse_ia() -> u16 {
         "/v1/chat/completions",
         axum::routing::post(|axum::Json(v): axum::Json<Value>| async move {
             let consignes = v["messages"][0]["content"].as_str().unwrap_or("").to_string();
-            let contenu = if consignes.contains("Extrais CHAQUE article") {
+            let contenu = if consignes.contains("bons de livraison (ou factures") {
+                json!({"fournisseur": "Gammatec", "numero": "GT/OUT/02430", "date": "17/12/2026", "lignes": [
+                    {"reference": "[F20-740]", "code_barres": "", "nom": "Formalu Evolution naturel mat 2 mm 1000 × 500", "description": "Sans adhésif", "quantite": 1, "unite": "plaque", "categorie": "Plaques", "prix": null, "frais": false},
+                    {"reference": "F25-740", "code_barres": "", "nom": "Formalu Evolution naturel mat 2,5 mm 1000 × 500", "description": "Sans adhésif", "quantite": 2, "unite": "plaque", "categorie": "Plaques", "prix": null, "frais": false},
+                    {"reference": "FL-001", "code_barres": "", "nom": "Frais de livraison FedEx", "description": "", "quantite": 1, "unite": "", "categorie": "", "prix": null, "frais": true}
+                ]})
+            } else if consignes.contains("Extrais CHAQUE article") {
                 json!({"articles": [
                     {"code": "", "nom": "Gaine ICTA 20 mm", "quantite": 3, "unite": "pièce", "categorie": "electricite", "emplacement": "", "prix": null},
                     {"code": "4012345678901", "nom": "Cheville 8 mm", "quantite": 100, "unite": "pièce", "categorie": "", "emplacement": "", "prix": 0.05}
@@ -1387,4 +1393,110 @@ async fn pas_deux_articles_du_meme_nom() {
     let (s, v) = appel(&app, "GET", "/api/v1/produits/code/222", j, None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["id"], id);
+}
+
+#[tokio::test]
+async fn bon_de_livraison_lu_rapproche_et_entre_en_stock() {
+    let port = fausse_ia().await;
+    let app = app().await;
+    let j = installer(&app).await;
+    let js = Some(j.as_str());
+
+    // Sans IA : message clair.
+    let req = Request::post("/api/v1/livraison/lire?nom=bon.txt")
+        .header(header::AUTHORIZATION, format!("Bearer {j}"))
+        .body(Body::from("bon"))
+        .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    assert_eq!(rep.status(), StatusCode::BAD_REQUEST);
+
+    let (s, _) = appel(
+        &app,
+        "PUT",
+        "/api/v1/reglages",
+        js,
+        Some(json!({"ia_url": format!("http://127.0.0.1:{port}/v1"), "ia_modele": "test"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    // Article déjà en stock, enregistré avec la référence fournisseur comme code.
+    let (s, existant) = appel(
+        &app,
+        "POST",
+        "/api/v1/produits",
+        js,
+        Some(json!({"code": "F25-740", "nom": "Plaque Formalu 2,5", "quantite": 4})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let id_existant = existant["id"].as_i64().expect("id");
+
+    let req = Request::post("/api/v1/livraison/lire?nom=bon.txt")
+        .header(header::AUTHORIZATION, format!("Bearer {j}"))
+        .body(Body::from("Bon de livraison GT/OUT/02430 ..."))
+        .expect("requête");
+    let rep = app.clone().oneshot(req).await.expect("réponse");
+    assert_eq!(rep.status(), StatusCode::OK);
+    let octets = rep.into_body().collect().await.expect("corps").to_bytes();
+    let bon: Value = serde_json::from_slice(&octets).expect("json");
+    assert_eq!(bon["numero"], "GT/OUT/02430");
+    let lignes = bon["lignes"].as_array().expect("lignes");
+    assert_eq!(lignes.len(), 3);
+    assert_eq!(lignes[0]["reference"], "F20-740");
+    assert!(lignes[0]["correspondance"].is_null());
+    assert_eq!(lignes[1]["correspondance"]["id"], id_existant);
+    assert_eq!(lignes[1]["correspondance"]["par"], "code");
+    assert_eq!(lignes[2]["frais"], true);
+
+    let (s, r) = appel(
+        &app,
+        "POST",
+        "/api/v1/livraison/appliquer",
+        js,
+        Some(
+            json!({"fournisseur": "Gammatec", "numero": "GT/OUT/02430", "lignes": [
+                {"quantite": 1, "nouveau": {"nom": "Formalu Evolution naturel mat 2 mm 1000 × 500",
+                 "reference": "F20-740", "unite": "plaque", "categorie": "Plaques"}},
+                {"quantite": 2, "produit_id": id_existant}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["crees"], 1);
+    assert_eq!(r["entrees"], 2);
+    assert_eq!(r["erreurs"], json!([]));
+
+    let (_, p) = appel(
+        &app,
+        "GET",
+        &format!("/api/v1/produits/{id_existant}"),
+        js,
+        None,
+    )
+    .await;
+    assert_eq!(p["quantite"], 6.0);
+    let (s, nouveau) = appel(&app, "GET", "/api/v1/produits/code/F20-740", js, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(nouveau["quantite"], 1.0);
+    assert_eq!(nouveau["unite"], "plaque");
+    assert_eq!(nouveau["categorie_nom"], "Plaques");
+    assert!(nouveau["champs"].to_string().contains("Gammatec"));
+    let (_, m) = appel(&app, "GET", "/api/v1/mouvements", js, None).await;
+    assert!(m
+        .to_string()
+        .contains("Bon de livraison GT/OUT/02430 (Gammatec)"));
+
+    // Le même bon validé une deuxième fois ne crée pas de doublon.
+    let (_, r) = appel(
+        &app,
+        "POST",
+        "/api/v1/livraison/appliquer",
+        js,
+        Some(json!({"lignes": [{"quantite": 1, "nouveau": {"nom": "Formalu Evolution naturel mat 2 mm 1000 × 500", "reference": "F20-740"}}]})),
+    )
+    .await;
+    assert_eq!(r["crees"], 0);
+    let (_, nouveau) = appel(&app, "GET", "/api/v1/produits/code/F20-740", js, None).await;
+    assert_eq!(nouveau["quantite"], 2.0);
 }

@@ -134,6 +134,7 @@ export function pageStock(conteneur: HTMLElement, params: Parametres): () => voi
         h(
           "div",
           { class: "actions-page" },
+          peut("utilisateur") ? boutonLien(t("livraison.bouton"), "livraison", "livraison") : null,
           peut("utilisateur") ? marquer(boutonLien(t("import.bouton"), "import", "envoyer"), "importer") : null,
           peut("utilisateur") ? marquer(boutonLien(t("stock.nouveau"), "produit/nouveau", "plus", "btn btn-primaire"), "nouveau-produit") : null,
         ),

@@ -57,7 +57,11 @@ fn hors_portee() -> ApiErreur {
 }
 
 /// Produit, à condition que l'utilisateur ait accès à son emplacement.
-async fn produit_autorise(etat: &Etat, u: &Utilisateur, id: i64) -> ApiResultat<Produit> {
+pub(crate) async fn produit_autorise(
+    etat: &Etat,
+    u: &Utilisateur,
+    id: i64,
+) -> ApiResultat<Produit> {
     let p = etat.base.produit(id).await?;
     if u.peut_voir(p.emplacement_id) {
         Ok(p)
@@ -79,7 +83,7 @@ fn exiger_acces_complet(u: &Utilisateur) -> ApiResultat<()> {
 }
 
 /// Pour un compte limité : l'article doit être rangé dans un de ses emplacements.
-fn encadrer_emplacement(u: &Utilisateur, d: &mut DonneesProduit) -> ApiResultat<()> {
+pub(crate) fn encadrer_emplacement(u: &Utilisateur, d: &mut DonneesProduit) -> ApiResultat<()> {
     if let Some(portee) = u.portee() {
         match d.emplacement_id {
             Some(id) if portee.contains(&id) => {}
@@ -218,6 +222,8 @@ pub fn routes() -> Router<Etat> {
         .route("/export-mouvements.csv", get(export_mouvements_csv))
         .route("/import.csv", post(import_csv))
         // Assistant d'import (Excel, LibreOffice, CSV, Google Sheets)
+        .route("/livraison/lire", post(crate::livraison::lire))
+        .route("/livraison/appliquer", post(crate::livraison::appliquer))
         .route("/import/fichier", post(crate::import_assistant::fichier))
         .route("/import/lien", post(crate::import_assistant::lien))
         .route("/import/analyser", post(crate::import_assistant::analyser))
@@ -424,7 +430,7 @@ async fn creer_produit(
 }
 
 /// Diffuse la création d'un article et libère les réservations de son code.
-async fn publier_creation(etat: &Etat, p: &Produit) {
+pub(crate) async fn publier_creation(etat: &Etat, p: &Produit) {
     etat.liberer_code_partout(&p.codes);
     etat.diffuser(Evenement::Produit(p.clone()));
     if p.quantite > 0.0 {
@@ -485,7 +491,7 @@ async fn mouvement(
 }
 
 /// Enregistre un mouvement, déclenche l'alerte de stock bas et diffuse en direct.
-async fn appliquer_mouvement(
+pub(crate) async fn appliquer_mouvement(
     etat: &Etat,
     id: i64,
     d: &DemandeMouvement,

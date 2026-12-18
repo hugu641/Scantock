@@ -48,6 +48,7 @@ import { pageReglages } from "./pages/reglages";
 import { pageUtilisateurs } from "./pages/utilisateurs";
 import { pageTelecommande } from "./pages/telecommande";
 import { pageImport } from "./pages/import";
+import { pageLivraison } from "./pages/livraison";
 import { fermerTutoriel, lancerTutoriel, tutorielSiNouveau } from "./tutoriel";
 import { estNotreSession, marquerCodeDistant } from "./appairage";
 import { bip } from "./scanner";
@@ -73,6 +74,7 @@ const PAGES: Record<string, { page: Page; titre: string }> = {
   reglages: { page: pageReglages, titre: "nav.reglages" },
   utilisateurs: { page: pageUtilisateurs, titre: "nav.utilisateurs" },
   import: { page: pageImport, titre: "import.titre" },
+  livraison: { page: pageLivraison, titre: "livraison.titre" },
 };
 
 let nettoyagePage: (() => void) | void;
@@ -144,6 +146,7 @@ function menuPlus(): HTMLElement {
     panneau,
     lienNav("conseils", "idee", t("nav.conseils")),
     lienNav("etiquettes", "etiquette", t("nav.etiquettes")),
+    peut("utilisateur") ? lienNav("livraison", "livraison", t("nav.livraison")) : null,
     peut("admin") ? lienNav("utilisateurs", "utilisateurs", t("nav.utilisateurs")) : null,
     lienNav("reglages", "reglages", t("nav.reglages")),
     h(
@@ -219,6 +222,7 @@ function navigation(): HTMLElement {
       "div",
       { class: "nav-secondaire" },
       lienNav("etiquettes", "etiquette", t("nav.etiquettes")),
+      peut("utilisateur") ? lienNav("livraison", "livraison", t("nav.livraison")) : null,
       peut("admin") ? lienNav("utilisateurs", "utilisateurs", t("nav.utilisateurs")) : null,
       lienNav("reglages", "reglages", t("nav.reglages")),
       h("button", { class: "nav-lien", on: { click: () => void deconnecter() } }, icone("sortie"), h("span", null, t("nav.deconnexion"))),
