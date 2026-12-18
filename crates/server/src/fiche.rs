@@ -147,13 +147,45 @@ fn invite(
     s
 }
 
-/// Proposition de fiche pour une référence.
+/// Proposition de fiche pour une référence (utilisateur connecté).
 pub async fn fiche(
     State(etat): State<Etat>,
     auth: Auth,
     JsonFr(d): JsonFr<Demande>,
 ) -> ApiResultat<Json<Value>> {
     auth.exiger(Role::Utilisateur)?;
+    proposer(&etat, d).await.map(Json)
+}
+
+/// Proposition de fiche depuis le téléphone (poste de scan ou téléphone relié au PC).
+pub async fn fiche_distante(
+    State(etat): State<Etat>,
+    axum::extract::Path(jeton): axum::extract::Path<String>,
+    JsonFr(d): JsonFr<Demande>,
+) -> ApiResultat<Json<Value>> {
+    let a = etat
+        .appairage(&jeton)
+        .ok_or_else(crate::api::appairage_expire)?;
+    if !a.peut_creer {
+        return Err(scantock_core::erreur::Erreur::Interdit.into());
+    }
+    proposer(&etat, d).await.map(Json)
+}
+
+/// Code interne de Scantock (`STK-000123`…) : inutile de le chercher sur Internet.
+pub fn code_interne(code: &str, prefixe: &str) -> bool {
+    let prefixe = if prefixe.trim().is_empty() {
+        "STK"
+    } else {
+        prefixe.trim()
+    };
+    code.strip_prefix(prefixe)
+        .map(|r| r.trim_start_matches('-'))
+        .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Rassemble bases ouvertes, Internet et IA pour proposer une fiche.
+async fn proposer(etat: &Etat, d: Demande) -> ApiResultat<Value> {
     let reference = d.reference.trim().chars().take(200).collect::<String>();
     let nom_saisi = d.nom.trim().chars().take(200).collect::<String>();
     if reference.is_empty() && nom_saisi.is_empty() {
@@ -162,6 +194,17 @@ pub async fn fiche(
         ));
     }
     let reglages = etat.base.reglages().await?;
+    let prefixe = reglages
+        .get("prefixe_code_interne")
+        .cloned()
+        .unwrap_or_default();
+    if nom_saisi.is_empty() && (code_interne(&reference, &prefixe) || reference.contains("://")) {
+        return Ok(
+            json!({ "nom": "", "description": "", "categorie": null, "categorie_existe": false,
+            "unite": null, "champs": [], "images": [], "sources": [], "liens": [],
+            "ia": false, "web": false, "erreur_ia": null }),
+        );
+    }
     let bases_ouvertes = reglages.get("recherche_code").is_none_or(|v| v != "0");
     let web_cfg = web::config(&etat.base).await;
     let ia_cfg = crate::ia::config(&etat.base).await.ok();
@@ -332,7 +375,7 @@ pub async fn fiche(
     if ia_cfg.is_some() && erreur_ia.is_none() {
         sources.push("IA".into());
     }
-    Ok(Json(json!({
+    Ok(json!({
         "nom": nom,
         "description": description,
         "categorie": categorie,
@@ -345,7 +388,7 @@ pub async fn fiche(
         "ia": ia_cfg.is_some(),
         "web": web_cfg.is_some(),
         "erreur_ia": erreur_ia,
-    })))
+    }))
 }
 
 #[cfg(test)]
@@ -362,5 +405,13 @@ mod tests {
         assert_eq!(r.categorie_existante("electricite"), "Électricité");
         assert_eq!(r.categorie_existante(" Plomberie "), "Plomberie");
         assert!(r.consigne().contains("Visserie"));
+    }
+
+    #[test]
+    fn les_codes_internes_ne_sont_pas_cherches() {
+        assert!(code_interne("STK-000123", ""));
+        assert!(code_interne("ATL-42", "ATL"));
+        assert!(!code_interne("3017620422003", ""));
+        assert!(!code_interne("LEG-406773", ""));
     }
 }

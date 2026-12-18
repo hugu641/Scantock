@@ -11,6 +11,7 @@ import { nombre, t } from "../i18n";
 import { bip, cameraDisponible, normaliserCode, scannerCamera } from "../scanner";
 import type { Categorie, Emplacement, Produit } from "../types";
 import { reduireImage } from "./produit";
+import { blobDepuisDataUri, type FicheProposee } from "../composants";
 
 interface InfoAppairage {
   utilisateur: string;
@@ -318,10 +319,50 @@ export function pageTelecommande(racine: HTMLElement, jeton: string, categorieId
       const f = entreePhoto.files?.[0];
       if (!f) return;
       photo = await reduireImage(f);
+      vignettes.querySelectorAll(".choisie").forEach((x) => x.classList.remove("choisie"));
       const url = URL.createObjectURL(photo);
       remplacer(apercu, h("img", { src: url, alt: "", class: "photo-grande" }));
       remplacer(boutonPhoto, icone("camera"), t("telecommande.reprendre_photo"));
     });
+
+    // Recherche automatique du code (bases ouvertes, Internet, IA) : pré-remplit tout.
+    const suggestion = h("p", { class: "suggestion-code petit" }, t("produit.recherche_en_cours"));
+    const vignettes = h("div", { class: "vignettes-web", hidden: true });
+    void api<FicheProposee>("POST", `${chemin}/fiche`, { reference: code })
+      .then((f) => {
+        if (!f.nom && !f.images.length && !f.categorie) {
+          suggestion.classList.add("introuvable");
+          suggestion.textContent = t("produit.fiche_rien");
+          return;
+        }
+        if (f.nom && !nom.value) nom.value = f.nom;
+        const cat = f.categorie ? ref.categories.find((c) => c.nom.toLowerCase() === f.categorie?.toLowerCase()) : undefined;
+        if (cat && !categorie.value) categorie.value = String(cat.id);
+        if (f.unite && unites.includes(f.unite)) unite.value = f.unite;
+        suggestion.textContent = t("produit.fiche_trouvee", { sources: f.sources.join(", ") || "Internet" });
+        if (f.images.length) {
+          const boutons: HTMLButtonElement[] = [];
+          const choisir = (b: HTMLButtonElement, donnees: string | null) => {
+            boutons.forEach((x) => x.classList.toggle("choisie", x === b));
+            photo = donnees ? blobDepuisDataUri(donnees) : null;
+            if (donnees) remplacer(apercu);
+          };
+          const aucune = h("button", { class: "vignette-web aucune", type: "button" }, t("produit.aucune_photo"));
+          aucune.addEventListener("click", () => choisir(aucune, null));
+          boutons.push(aucune);
+          for (const img of f.images) {
+            const b = h("button", { class: "vignette-web", type: "button", title: img.source }, h("img", { src: img.donnees, alt: "" }), h("span", null, img.source));
+            b.addEventListener("click", () => choisir(b, img.donnees));
+            boutons.push(b);
+          }
+          remplacer(vignettes, boutons);
+          vignettes.hidden = false;
+          if (!photo) choisir(boutons[1], f.images[0].donnees);
+        }
+      })
+      .catch(() => {
+        suggestion.hidden = true;
+      });
 
     const creer = h("button", { class: "btn btn-primaire btn-large", type: "submit" }, t("produit.creer"));
     const annuler = h("button", { class: "btn", type: "button" }, t("commun.annuler"));
@@ -369,6 +410,8 @@ export function pageTelecommande(racine: HTMLElement, jeton: string, categorieId
         },
         h("h2", null, t("scan.creer_produit")),
         h("div", { class: "code discret" }, code),
+        suggestion,
+        vignettes,
         apercu,
         boutonPhoto,
         entreePhoto,

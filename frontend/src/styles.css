@@ -3067,6 +3067,10 @@ pre.exemple {
   background: rgb(15 118 110 / 10%);
 }
 
+.suggestion-code.introuvable {
+  background: rgb(217 119 6 / 12%);
+}
+
 .suggestion-code[hidden],
 .propositions-fiche[hidden] {
   display: none;

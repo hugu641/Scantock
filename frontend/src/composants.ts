@@ -279,7 +279,7 @@ function listeAvecCreation(type: "categories" | "emplacements", select: HTMLSele
 }
 
 /** Fiche proposée par le serveur d'après une référence (`POST /ia/fiche`). */
-interface FicheProposee {
+export interface FicheProposee {
   nom: string;
   description: string;
   categorie: string | null;
@@ -293,7 +293,7 @@ interface FicheProposee {
 }
 
 /** Convertit une image `data:…;base64,…` en Blob (sans `fetch`, bloqué par la CSP). */
-function blobDepuisDataUri(uri: string): Blob {
+export function blobDepuisDataUri(uri: string): Blob {
   const [entete, donnees] = uri.split(",", 2);
   const type = /data:([^;]+)/.exec(entete)?.[1] ?? "image/jpeg";
   const binaire = atob(donnees);
@@ -338,6 +338,8 @@ export function formulaireProduit(
   const propositions = h("div", { class: "propositions-fiche", hidden: true });
   /** Photo trouvée sur Internet et choisie (data URI), enregistrée avec l'article. */
   let photoChoisie: string | null = null;
+  /** Catégorie proposée qui n'existe pas encore : créée à l'enregistrement. */
+  let categorieACreer: string | null = null;
   const zoneChamps = h("div", { class: "champs-perso" });
   const ajouterChamp = (c: Champ) => zoneChamps.appendChild(ligneChamp(c, (el) => el.remove()));
   (initial?.champs ?? []).forEach(ajouterChamp);
@@ -346,10 +348,12 @@ export function formulaireProduit(
   const appliquerFiche = (f: FicheProposee, auto: boolean) => {
     const rien = !f.nom && !f.images.length && !f.categorie;
     if (rien) {
-      if (auto) suggestion.hidden = true;
-      else suggestion.textContent = t("produit.fiche_rien");
+      suggestion.hidden = false;
+      suggestion.classList.add("introuvable");
+      suggestion.textContent = t("produit.fiche_rien");
       return;
     }
+    suggestion.classList.remove("introuvable");
     if (f.nom && (!nom.value || !auto)) nom.value = f.nom;
     if (f.description && !description.value) description.value = f.description;
     if (f.unite && creation && Array.from(unite.options).some((o) => o.value === f.unite)) unite.value = f.unite;
@@ -366,17 +370,18 @@ export function formulaireProduit(
         if (!categorie.value) categorie.value = String(existante.id);
         blocs.push(h("p", { class: "petit discret" }, t("produit.categorie_proposee", { nom: existante.nom })));
       } else if (peut("utilisateur")) {
-        const creerCat = h("button", { class: "btn btn-petit", type: "button" }, icone("plus"), t("produit.creer_categorie", { nom: f.categorie }));
-        creerCat.addEventListener("click", () =>
-          void occupe(creerCat, async () => {
-            const cree = await api<{ id: number }>("POST", "/categories", { nom: f.categorie, couleur: "#0f766e" });
-            await chargerReferentiels();
-            remplacer(categorie, h("option", { value: "" }, t("produit.aucune")), etat.categories.map((c) => h("option", { value: String(c.id) }, c.nom)));
-            categorie.value = String(cree.id);
-            creerCat.replaceWith(h("p", { class: "petit discret" }, t("produit.categorie_proposee", { nom: f.categorie ?? "" })));
-          }),
-        );
-        blocs.push(h("div", { class: "categorie-proposee" }, h("span", { class: "petit" }, t("produit.categorie_proposee", { nom: f.categorie })), creerCat));
+        // Catégorie nouvelle : créée à l'enregistrement (case cochée par défaut).
+        const caseCat = h("input", { type: "checkbox", props: { checked: !categorie.value } });
+        categorieACreer = caseCat.checked ? f.categorie : null;
+        const nomCat = f.categorie;
+        caseCat.addEventListener("change", () => (categorieACreer = caseCat.checked ? nomCat : null));
+        categorie.addEventListener("change", () => {
+          if (categorie.value) {
+            caseCat.checked = false;
+            categorieACreer = null;
+          }
+        });
+        blocs.push(h("label", { class: "case categorie-proposee" }, caseCat, h("span", null, t("produit.creer_categorie_auto", { nom: f.categorie }))));
       }
     }
     // Photos : l'utilisateur touche celle qui correspond.
@@ -418,8 +423,9 @@ export function formulaireProduit(
   };
   const chercherWeb = h("button", { class: "btn", type: "button", title: t("produit.chercher_web_aide") }, icone("recherche"), t("produit.chercher_web"));
   chercherWeb.addEventListener("click", () => void occupe(chercherWeb, () => chercherFiche(false)));
-  // Article inconnu : on pré-remplit le formulaire d'après le code-barres (à vérifier).
-  if (creation && /^\d{6,14}$/.test(code.value) && !nom.value) {
+  // Article inconnu : on cherche tout de suite d'après le code scanné et on pré-remplit
+  // le formulaire (à vérifier). Les codes internes Scantock sont ignorés par le serveur.
+  if (creation && code.value.trim().length >= 3 && !nom.value) {
     void chercherFiche(true).catch(() => {
       suggestion.hidden = true;
     });
@@ -471,6 +477,14 @@ export function formulaireProduit(
                 valeur: (l.querySelector(".valeur") as HTMLInputElement).value.trim(),
               }))
               .filter((c) => c.cle);
+            if (categorieACreer && !categorie.value) {
+              const existante = etat.categories.find((c) => c.nom.toLowerCase() === categorieACreer?.toLowerCase());
+              const id = existante ? existante.id : (await api<{ id: number }>("POST", "/categories", { nom: categorieACreer, couleur: "#0f766e" })).id;
+              if (!existante) await chargerReferentiels();
+              remplacer(categorie, h("option", { value: "" }, t("produit.aucune")), etat.categories.map((c) => h("option", { value: String(c.id) }, c.nom)));
+              categorie.value = String(id);
+              categorieACreer = null;
+            }
             const donnees: DonneesProduit = {
               code: code.value.trim() || null,
               codes_secondaires: secondaires.value

@@ -1,7 +1,7 @@
 {
   "name": "scantock-app",
   "private": true,
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Application Scantock (Tauri 2) : Windows, Linux, Android",
   "scripts": {
     "tauri": "tauri",

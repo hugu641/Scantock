@@ -1291,6 +1291,47 @@ async fn l_ia_lit_les_documents_range_et_remplit_les_fiches() {
         .iter()
         .any(|c| c["cle"] == "Référence fabricant" && c["valeur"] == "406773"));
     assert_eq!(f["images"].as_array().map(Vec::len), Some(0));
+    // Code interne Scantock : rien n'est cherché, même avec l'IA configurée.
+    let (_, f) = appel(
+        &app,
+        "POST",
+        "/api/v1/ia/fiche",
+        js,
+        Some(json!({"reference": "STK-000042"})),
+    )
+    .await;
+    assert_eq!(f["nom"], "");
+    assert_eq!(f["ia"], false);
+    // Même recherche depuis un poste de scan (téléphone sans compte).
+    let (s, poste) = appel(
+        &app,
+        "POST",
+        "/api/v1/postes-scan",
+        js,
+        Some(json!({"nom": "Atelier"})),
+    )
+    .await;
+    assert!(s.is_success(), "{poste}");
+    let jp = poste["jeton"].as_str().expect("jeton du poste").to_string();
+    let (s, f) = appel(
+        &app,
+        "POST",
+        &format!("/api/v1/scan-distant/{jp}/fiche"),
+        None,
+        Some(json!({"reference": "LEG-406773"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{f}");
+    assert_eq!(f["nom"], "Disjoncteur Legrand DX3 16 A");
+    let (s, _) = appel(
+        &app,
+        "POST",
+        "/api/v1/scan-distant/inconnu/fiche",
+        None,
+        Some(json!({"reference": "x"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     // La clé de recherche Internet reste secrète.
     let (_, r) = appel(
         &app,

@@ -134,6 +134,10 @@ pub fn routes() -> Router<Etat> {
             post(creer_produit_distant),
         )
         .route(
+            "/scan-distant/{jeton}/fiche",
+            post(crate::fiche::fiche_distante),
+        )
+        .route(
             "/scan-distant/{jeton}/produits/{id}/photo",
             post(photo_distante),
         )
@@ -1214,7 +1218,7 @@ async fn creer_scan_distant(State(etat): State<Etat>, Auth(u): Auth) -> ApiResul
 }
 
 /// Erreur commune : lien expiré ou inconnu.
-fn appairage_expire() -> ApiErreur {
+pub(crate) fn appairage_expire() -> ApiErreur {
     ApiErreur::new(
         StatusCode::NOT_FOUND,
         "appairage_expire",
